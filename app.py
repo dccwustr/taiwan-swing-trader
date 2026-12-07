@@ -32,7 +32,7 @@ if _HERE not in sys.path:
 
 # Streamlit Cloud 拉新程式碼時不會重啟 Python：舊模組還留在 sys.modules，
 # 新的 app.py 就會 ImportError（2026-11-03 實際發生）。原始檔變了就丟掉舊模組重新載入。
-def _refresh_local_modules(names=("scanner", "risk", "widget", "trade_check", "dip_watch")):
+def _refresh_local_modules(names=("scanner", "risk", "widget", "trade_check", "dip_watch", "tw_official")):
     for _name in names:
         _mod = sys.modules.get(_name)
         _file = getattr(_mod, "__file__", None)
@@ -44,7 +44,7 @@ def _refresh_local_modules(names=("scanner", "risk", "widget", "trade_check", "d
             sys.modules.pop(_name, None)
 
 
-def _stamp_local_modules(names=("scanner", "risk", "widget", "trade_check", "dip_watch")):
+def _stamp_local_modules(names=("scanner", "risk", "widget", "trade_check", "dip_watch", "tw_official")):
     for _name in names:
         _mod = sys.modules.get(_name)
         if _mod is not None and getattr(_mod, "__file__", None):
@@ -70,6 +70,7 @@ try:
     )
     from dip_watch import market_drop
     from trade_check import check_trade, simulate_odds, history_same_distance, render_html
+    import tw_official as off
 except Exception as _e:
     st.error(f"載入失敗：{_e}")
     import traceback; st.code(traceback.format_exc())
@@ -160,6 +161,41 @@ def load_lenses() -> dict:
         return r.json().get("tickers", {}) if r.ok else {}
     except Exception:
         return {}
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def load_official() -> dict:
+    """證交所 / 櫃買：處置、注意、除權息、本益比（台股 App 每天產出的 JSON，讀不到才現場抓）"""
+    return off.load_flags(local_path=None)
+
+
+def _official_lines(ticker: str, notional: float = 0, exclude: str = "") -> list:
+    """卡片附加：官方提醒 / 本益比同業比較 / 流動性 / 和持倉連動 / Beta。只顯示，不改設置分數。"""
+    out = []
+    try:
+        fl = load_official()
+        f = off.flags_for(ticker, fl)
+        b = off.flag_badges(f)
+        if b:
+            out.append("　".join(x[1] for x in b))
+        out += off.flag_notes(f)
+        v = off.valuation_view(ticker, TECH_UNIVERSE.get(ticker, {}).get("sector", ""), fl, TECH_UNIVERSE)
+        if v:
+            out.append("📊 " + off.valuation_text(v))
+        df = prices.get(ticker)
+        L = off.liquidity_view(df, notional) if df is not None else {}
+        if L:
+            out.append(("⚠️ " if L["warn"] else "💧 ") + off.liquidity_text(L))
+        held = {t["ticker"]: t["name"] for t in get_open_trades() if t["ticker"] not in (ticker, exclude)}
+        co = off.comove_with(ticker, held, prices) if held else []
+        if co:
+            out.append(f"🔗 和持倉 {co[0][0]} 高度連動（相關係數 {co[0][1]:.2f}），再開這檔等於加碼同一筆押注")
+        beta = off.beta_vs(df, taiex) if df is not None and taiex is not None else None
+        if beta is not None:
+            out.append(f"β {beta:.2f}（大盤跌 1%，這檔平均跌約 {beta:.1f}%）")
+    except Exception:
+        pass
+    return out
+
 
 def _trade_check_html(s: dict, df) -> str:
     """交易前檢查：預算與虧損上限沿用本 App 的資金規則。只顯示，不影響設置分數。"""
@@ -407,6 +443,17 @@ if "儀表板" in view:
                 f'<span style="color:#888">{t["shares"]:,}股　R:R {t["rr"]}</span>'
                 f'</div>'
                 f'</div>', unsafe_allow_html=True)
+            _of = off.flags_for(ticker, load_official())
+            _ob = [x[1] for x in off.flag_badges(_of)]
+            _ex = _of.get("exdiv")
+            if _ex and _ex.get("cash") and _ex["days_to"] <= 14 and live - _ex["cash"] <= t["stop"]:
+                _ob.append(f"除息後參考價約 NT${live - _ex['cash']:.1f}，已低於止損 NT${t['stop']:.1f}："
+                           "除息缺口不是跌破，決定要不要先調整止損")
+            elif _ex and _ex.get("cash") and _ex["days_to"] <= 14:
+                _ob.append(f"除息會讓參考價少 NT${_ex['cash']:g}，止損距離跟著縮小")
+            if _ob:
+                st.markdown('<div style="font-size:12px;color:#ffb74d;margin:-6px 0 10px 6px">📋 '
+                            + "　".join(_ob) + '</div>', unsafe_allow_html=True)
 
     # ── 風險警告 ──────────────────────────────────────────────────────────────
     st.markdown(
@@ -446,6 +493,7 @@ elif "波段掃描" in view:
             cat = L.get("lynch", {}).get("category") or "—"
             out.append(f"大師鏡頭：🎩 巴菲特 {b}/8　📋 F-Score {f}/9　🔎 {cat}"
                        + ("　⚠️ 財報轉弱" if f <= 3 else ""))
+        out += _official_lines(s["ticker"], s.get("notional", 0))
         return out
 
     with st.spinner("掃描波段設置中…"):
