@@ -116,7 +116,7 @@ st.markdown("""
 # ─────────────────────────────────────────────────────────────────────────────
 with st.sidebar:
     st.markdown("## 📊 波段 / 當沖")
-    st.caption(f"NT$500,000 資本　目標 NT$50,000/月")
+    st.caption("NT\\$500,000 資本　目標 NT\\$50,000/月")
     st.divider()
     view = st.radio("", ["🏠 今日儀表板", "📈 波段掃描", "⚡ 當沖機會",
                           "💼 部位管理", "📋 歷史績效", "🧮 部位計算機"], label_visibility="collapsed")
@@ -168,33 +168,62 @@ def load_official() -> dict:
     return off.load_flags(local_path=None)
 
 
-def _official_lines(ticker: str, notional: float = 0, exclude: str = "") -> list:
-    """卡片附加：官方提醒 / 本益比同業比較 / 流動性 / 和持倉連動 / Beta。只顯示，不改設置分數。"""
-    out = []
+def _official_lines(ticker: str, notional: float = 0, exclude: str = "") -> dict:
+    """卡片附加：官方提醒 / 本益比同業比較 / 流動性 / 和持倉連動 / Beta。只顯示，不改設置分數。
+    回傳 {"alerts": [(tone, text)], "notes": [...], "info": [(label, text, warn)]}"""
+    out = {"alerts": [], "notes": [], "info": []}
     try:
         fl = load_official()
         f = off.flags_for(ticker, fl)
-        b = off.flag_badges(f)
-        if b:
-            out.append("　".join(x[1] for x in b))
-        out += off.flag_notes(f)
+        out["alerts"] = off.flag_badges(f)
+        out["notes"] = off.flag_notes(f)
         v = off.valuation_view(ticker, TECH_UNIVERSE.get(ticker, {}).get("sector", ""), fl, TECH_UNIVERSE)
         if v:
-            out.append("📊 " + off.valuation_text(v))
+            out["info"].append(("估值", off.valuation_text(v), v.get("tone") == "warn"))
         df = prices.get(ticker)
         L = off.liquidity_view(df, notional) if df is not None else {}
         if L:
-            out.append(("⚠️ " if L["warn"] else "💧 ") + off.liquidity_text(L))
+            out["info"].append(("流動性", off.liquidity_text(L), L["warn"]))
         held = {t["ticker"]: t["name"] for t in get_open_trades() if t["ticker"] not in (ticker, exclude)}
         co = off.comove_with(ticker, held, prices) if held else []
         if co:
-            out.append(f"🔗 和持倉 {co[0][0]} 高度連動（相關係數 {co[0][1]:.2f}），再開這檔等於加碼同一筆押注")
+            out["info"].append(("連動", f"和持倉 {co[0][0]} 高度連動（相關係數 {co[0][1]:.2f}），再開這檔等於加碼同一筆押注", True))
         beta = off.beta_vs(df, taiex) if df is not None and taiex is not None else None
         if beta is not None:
-            out.append(f"β {beta:.2f}（大盤跌 1%，這檔平均跌約 {beta:.1f}%）")
+            out["info"].append(("Beta", f"{beta:.2f}（大盤跌 1%，這檔平均跌約 {beta:.1f}%）", beta >= 1.5))
     except Exception:
         pass
     return out
+
+
+_ALERT_STYLE = {
+    "bad":  "background:#3a1414;color:#ff8a80;border:1px solid #ff8a8066",
+    "warn": "background:#33270c;color:#ffd166;border:1px solid #ffd16666",
+    "info": "background:#0f2a3d;color:#8fd3ff;border:1px solid #8fd3ff55",
+}
+
+
+def _extras_html(ex: dict) -> tuple:
+    """(header_html, body_html)：警示徽章放標題下，其他資訊一行一項（標籤 + 內容）"""
+    head = ""
+    if ex.get("alerts"):
+        head = ('<div style="display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 8px">'
+                + "".join(f'<span style="{_ALERT_STYLE[t]};border-radius:6px;padding:3px 9px;font-size:12.5px;'
+                          f'font-weight:600;white-space:nowrap">{x}</span>' for t, x in ex["alerts"])
+                + '</div>')
+        if ex.get("notes"):
+            head += (f'<div style="font-size:12px;color:#e6c79c;margin:-2px 0 8px;line-height:1.55">'
+                     f'{"；".join(ex["notes"])}</div>')
+    rows = "".join(
+        f'<div style="display:flex;gap:10px;padding:3px 0;border-top:1px solid #16203a">'
+        f'<span style="flex:0 0 52px;color:#94a3b8">{lab}</span>'
+        f'<span style="color:{"#ffd166" if warn else "#cfd8e3"}">{txt}</span></div>'
+        for lab, txt, warn in ex.get("info", []))
+    for line in ex.get("lines", []):
+        rows += (f'<div style="display:flex;gap:10px;padding:3px 0;border-top:1px solid #16203a">'
+                 f'<span style="flex:0 0 52px;color:#94a3b8">提醒</span><span style="color:#cfd8e3">{line}</span></div>')
+    body = f'<div style="font-size:12.5px;margin:2px 0 8px">{rows}</div>' if rows else ""
+    return head, body
 
 
 def _trade_check_html(s: dict, df) -> str:
@@ -482,19 +511,18 @@ elif "波段掃描" in view:
         st.warning(f"📉 大盤急跌日：加權 {mkt_drop['chg1d']:+.2f}%，距 20 日高點 {mkt_drop['drawdown']:+.2f}%。"
                    "大盤修正時突破較容易失敗，新倉建議半倉（卡片上附半倉股數）。")
 
-    def _extra_lines(s: dict) -> list:
-        """卡片附加說明：急跌日半倉股數 + 大師鏡頭（只顯示，不改設置分數）"""
-        out = []
+    def _extra_lines(s: dict) -> dict:
+        """卡片附加：官方提醒 + 估值/流動性/連動/Beta + 急跌日半倉 + 大師鏡頭（只顯示，不改設置分數）"""
+        ex = _official_lines(s["ticker"], s.get("notional", 0))
         if mkt_drop["alert"]:
-            out.append(f"⚠️ 急跌日建議半倉 → 約 {s['shares'] // 2:,} 股")
+            ex["info"].insert(0, ("半倉", f"大盤急跌日，建議半倉 → 約 {s['shares'] // 2:,} 股", True))
         L = lenses.get(s["ticker"], {})
         b, f = L.get("buffett", {}).get("score"), L.get("piotroski", {}).get("score")
         if not L.get("na") and b is not None and f is not None:
             cat = L.get("lynch", {}).get("category") or "—"
-            out.append(f"大師鏡頭：🎩 巴菲特 {b}/8　📋 F-Score {f}/9　🔎 {cat}"
-                       + ("　⚠️ 財報轉弱" if f <= 3 else ""))
-        out += _official_lines(s["ticker"], s.get("notional", 0))
-        return out
+            ex["info"].append(("大師", f"巴菲特 {b}/8　F-Score {f}/9　Lynch：{cat}"
+                               + ("　財報轉弱" if f <= 3 else ""), f <= 3))
+        return ex
 
     with st.spinner("掃描波段設置中…"):
         swings = scan_swing_setups(prices, capital=CAPITAL)
@@ -517,8 +545,9 @@ elif "波段掃描" in view:
         def _card_live_block(
             ticker, name, sector, last, stop, target, rr,
             shares, notional, risk_nwd, reasons, sr,
-            setup_label, setup_color, rr_cls
+            setup_label, setup_color, rr_cls, extras=None
         ):
+            ex_head, ex_body = _extras_html(extras or {})
             now = datetime.now(tz=TST)
             ck  = f"{ticker}_{now.strftime('%Y%m%d%H%M')}{now.second // 30}"
             live_data = _cached_live_prices(ck, [ticker], prices)
@@ -562,7 +591,9 @@ elif "波段掃描" in view:
                 f'<span style="font-size:17px;font-weight:800">{ticker.replace(".TW","")} {name}</span>'
                 f'<span class="badge" style="background:{setup_color}22;color:{setup_color};border:1px solid {setup_color}">{setup_label}</span>'
                 f'</div>'
-                f'<div style="font-size:11px;color:#888;margin-bottom:8px">{sector}</div>'
+                f'<div style="font-size:12px;color:#94a3b8;margin-bottom:8px">{sector}</div>'
+                + ex_head
+                + ''
                 # Live price block
                 f'<div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;'
                 f'background:#0a1020;border-radius:6px;padding:8px 12px;margin-bottom:10px">'
@@ -590,11 +621,13 @@ elif "波段掃描" in view:
                 f'（資本 {risk_nwd/CAPITAL*100:.1f}%）'
                 f'</div>'
                 # Reasons
-                f'<div style="font-size:12px;color:#aaa;margin-bottom:6px">'
-                + "　".join(f'<span style="color:#7eb3ff">▸</span> {r}' for r in reasons)
+                f'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">'
+                + "".join(f'<span style="background:#13213d;color:#a9c7ff;border-radius:5px;padding:2px 8px;'
+                          f'font-size:12px">{r}</span>' for r in reasons)
                 + f'</div>'
+                + ex_body
                 # S/R
-                f'<div style="font-size:11px;color:#555">'
+                + f'<div style="font-size:12px;color:#94a3b8">'
                 f'支撐 S1={sr.get("S1","—")} S2={sr.get("S2","—")}　'
                 f'壓力 R1={sr.get("R1","—")} R2={sr.get("R2","—")}　'
                 f'Fib 61.8%={sr.get("fib_618","—")}'
@@ -611,7 +644,7 @@ elif "波段掃描" in view:
             _card_live_block(
                 s["ticker"], s["name"], s["sector"], s["last"], s["stop"], s["target"],
                 s["rr"], s["shares"], s["notional"], s["risk_nwd"],
-                s.get("reasons", []) + _extra_lines(s), sr, setup_label, setup_color, rr_cls
+                s.get("reasons", []), sr, setup_label, setup_color, rr_cls, _extra_lines(s)
             )
             st.markdown(_trade_check_html(s, prices.get(s["ticker"])), unsafe_allow_html=True)
             with st.expander(f"📜 {s['ticker'].replace('.TW','')} 同訊號歷史（點擊展開）", expanded=False):
