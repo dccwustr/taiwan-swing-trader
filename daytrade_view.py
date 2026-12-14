@@ -10,6 +10,7 @@ from html import escape
 import requests
 import streamlit as st
 
+import daytrade_info as info
 import daytrade_live as dt
 
 CSS = """<style>
@@ -42,6 +43,8 @@ CSS = """<style>
 .dt .best .nm{font-size:24px}.dt .best .px{font-size:36px}.dt .best .three b{font-size:28px}
 .dt .best .three div{padding:12px 16px}.dt .best .ln{font-size:14.5px}
 .dt .act{font-size:16px;font-weight:700;color:#ffd166;margin-bottom:4px}.dt .best .act{font-size:20px}.dt .on .act{color:#ff8f8a}
+.dt a{color:#dfe6ef;text-decoration:underline;text-underline-offset:3px;text-decoration-color:#4a5f7d}.dt a:hover{color:#ffd166}
+.dt .gap{margin-top:14px}.dt .news>div{padding:9px 0;border-bottom:1px solid #16243a;font-size:14px;line-height:1.7}.dt .news{margin-bottom:16px}
 .dt .note{font-size:14px;color:#ffd166;margin:-6px 0 14px}
 .dt .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}
 .dt .steps div{background:#0d1928;border-radius:8px;padding:9px 14px;font-size:14px;color:#9aa9bd}
@@ -105,9 +108,43 @@ def _open_today(day):
     return dt.is_trading_day(datetime.now(dt.TST).date())
 
 
-@st.cache_data(ttl=600, show_spinner=False)
-def _us(day):
-    return dt.fetch_us()
+@st.cache_data(ttl=300, show_spinner=False)
+def _info(day, names, uni_day):
+    """國際盤、營收、新聞，5 分鐘更新一次"""
+    start = datetime.strptime(uni_day + " 13:30 +0800", "%Y-%m-%d %H:%M %z").timestamp()
+    return info.load(dict(names), start, datetime.now(dt.TST))
+
+
+def _world(I):
+    """國際盤一列。抓不到的要寫出來，不能默默消失"""
+    item = lambda n, v: f'<span>{n} <span class="{_col(v)}">{v:+.2f}%</span></span>'
+    h = ['<div class="bar">', item("台指期夜盤", I["night"]) if I["night"] is not None else '<span class="sub">夜盤抓不到</span>']
+    if I["us"]:
+        h += [f'<span class="sub">美股 {I["us"][0][2]} 收盤</span>'] + [item(n, v) for n, v, _ in I["us"]]
+    else:
+        h.append('<span class="sub">美股抓不到</span>')
+    if I["asia"]:
+        h += [f'<span class="sub">日韓 {I["asia"][0][2]}</span>'] + [item(n, v) for n, v, _ in I["asia"]]
+    else:
+        h.append('<span class="sub">日韓還沒開盤或抓不到</span>')
+    return "".join(h) + '</div><div class="ln sub">國際盤主要影響開盤價。過去 5 年的資料：開盤後的漲跌和它幾乎無關，所以不要因為美股大漲就追價。</div>'
+
+
+def _link(t, title, url):
+    x = escape(title).replace("$", "&#36;")
+    return f'<span class="sub">{t}</span> ' + (f'<a href="{escape(url)}" target="_blank" rel="noopener">{x}</a>' if url else x)
+
+
+def _co_text(I, code):
+    c = (I["co"] or {}).get(code, {})
+    a = [f'{c["rev_m"]} 月營收年增 <span class="{_col(c["rev"])}">{c["rev"]:+.0f}%</span>'] if c.get("rev") is not None else []
+    if c.get("eps") is not None:
+        a.append(f'{"第 1 季" if c["q"] == 1 else "前 " + str(c["q"]) + " 季" if c["q"] < 4 else "全年"} EPS {c["eps"]:.2f} 元')
+    return "，".join(a) or "營收與 EPS：沒有資料"
+
+
+def _co_news(I, code, n):
+    return ((I["co"] or {}).get(code, {}).get("ann", []) + (I["news"] or {}).get(code, []))[:n]
 
 
 @st.cache_data(ttl=21600, show_spinner=False)
@@ -162,7 +199,7 @@ def _lens_text(lens):
     return f"巴菲特體質：{b['score']}／{known} 項通過"
 
 
-def _card(r, q, best=False):
+def _card(r, q, best=False, I=None):
     e, pc = r["ev"], _pct(q)
     t, w = e["trade"], e.get("wait")
     p, act = t or w, ""
@@ -183,6 +220,7 @@ def _card(r, q, best=False):
         tag, cls = "還不能買", ""
         act = f"等{'站回' if q['price'] < w['entry'] else '拉回到'} {fp(w['entry'])} 再買"
         line = "還缺：" + "、".join(miss) if miss else "條件到齊，等這根 K 棒收完"
+    extra = "<br>" + "<br>".join([_co_text(I, r["code"])] + [_link(*x) for x in _co_news(I, r["code"], 2)]) if I else ""
     lots, risk = p["lots"], -dt.net_pct(p["entry"], p["stop"]) * p["entry"] * p["lots"] * 1000
     sz = f"{lots} 張，約 NT${p['entry'] * lots * 1000:,.0f}；停損約虧 NT${risk:,.0f}" if lots else "一張的風險就超過 NT$7,500，不做"
     return (f'<div class="card{" best" if best else ""}{" on" if cls == "buy" else ""}"><div class="top"><span class="nm">{"首選　" if best else ""}{escape(r["name"])} '
@@ -191,7 +229,7 @@ def _card(r, q, best=False):
             f'<div class="three"><div><span>買</span><b>{fp(p["entry"])}</b></div>'
             f'<div><span>停損</span><b class="dn">{fp(p["stop"])}</b></div>'
             f'<div><span>賣</span><b class="up">{fp(p["target"])}</b></div></div>'
-            f'{act and "<div class=act>" + act + "</div>"}<div class="ln">{line}<br>{sz}<br>{"在 08:30 名單內，" if r["pre"] else ""}{"站上" if e["above_ma20"] else "低於"}月線，{_lens_text(r["lens"])}</div></div>')
+            f'{act and "<div class=act>" + act + "</div>"}<div class="ln">{line}<br>{sz}<br>{"在 08:30 名單內，" if r["pre"] else ""}{"站上" if e["above_ma20"] else "低於"}月線，{_lens_text(r["lens"])}{extra}</div></div>')
 
 
 def _phase(now):
@@ -213,25 +251,33 @@ def _steps(k):
         for i, (t, n) in enumerate((("08:30", "盤前預選"), ("09:00", "開盤更新"), ("09:15", "首選與買點")))) + "</div>"
 
 
-def _prep(uni, hist, Q, B, now, opened):
+def _prep(uni, hist, Q, B, now, opened, I):
     """08:30 預選；09:00 後同一份名單補上開盤狀況，已經過門檻的排前面"""
     h = [f'<div class="dt">{_steps(1 if opened else 0)}']
-    try:
-        us = _us(str(now.date()))
-    except Exception:
-        us = []
-    usx = "".join(f'<span>{n} <span class="{_col(v)}">{v:+.2f}%</span></span>' for n, v, _ in us)
-    usx = f'<span class="sub">美股 {us[0][2]} 收盤</span>{usx}' if us else '<span class="sub">美股資料抓不到</span>'
     rows, iq = dt.premarket(uni["stocks"], hist), Q.get("TWII")
     if not opened:
-        h.append(f'<div class="bar"><b>今天先看這 10 檔</b><span>{now:%H:%M:%S}</span>{usx}</div>'
-                 '<div class="ln">先挑 2 到 3 檔放進券商自選。<b>還不要掛單</b>：開盤後漲過「門檻價」才合格，最快 09:20 才會出現買點。</div>'
-                 '<table><tr><th>股票</th><th>昨收</th><th>門檻價</th><th class="m0">平均一天振幅</th><th class="m0">月線</th><th>約可買</th><th class="m0">約需資金</th></tr>')
+        h.append(f'<div class="bar"><b>今天先看這 10 檔</b><span>{now:%H:%M:%S}</span></div>' + _world(I) +
+                 '<div class="ln gap">先挑 2 到 3 檔放進券商自選。<b>還不要掛單</b>：開盤後漲過「門檻價」才合格，最快 09:20 才會出現買點。</div>'
+                 '<table><tr><th>股票</th><th>昨收</th><th>門檻價</th><th class="m0">平均一天振幅</th><th class="m0">月線</th><th>營收年增</th><th>約可買</th><th class="m0">約需資金</th></tr>')
+
+        def rev(c):
+            v = (I["co"] or {}).get(c, {}).get("rev")
+            return "<td>—</td>" if v is None else f'<td class="{_col(v)}">{v:+.0f}%</td>'
         for r in rows[:10]:
             h.append(f'<tr><td>{escape(r["name"])} <span class="sub">{r["code"]}</span>{" <span class=warn>今日除權息，門檻價開盤後更新</span>" if r.get("ex") else ""}</td><td>{fp(r["close"])}</td><td><b>{fp(r["go"])}</b></td>'
-                     f'<td class="m0">{r["range"] * 100:.1f}%</td><td class="m0">{"站上" if r["above"] else "低於"}</td><td>{r["lots"]} 張</td>'
+                     f'<td class="m0">{r["range"] * 100:.1f}%</td><td class="m0">{"站上" if r["above"] else "低於"}</td>{rev(r["code"])}<td>{r["lots"]} 張</td>'
                      f'<td class="m0">NT${r["go"] * r["lots"] * 1000:,.0f}</td></tr>')
-        h.append(f'</table><div class="ln sub">依近 5 日振幅排序：振幅大的比較容易出現買點，但不代表會漲，買點也可能出現在這 10 檔以外。張數以停損 1.5% 估算。資料到 {uni["date"][5:].replace("-", "/")} 收盤。</div></div>')
+        h.append(f'</table><div class="ln sub">依近 5 日振幅排序：振幅大的比較容易出現買點，但不代表會漲，買點也可能出現在這 10 檔以外。張數以停損 1.5% 估算。資料到 {uni["date"][5:].replace("-", "/")} 收盤。</div>')
+        got = [(r, _co_news(I, r["code"], 3)) for r in rows[:10]]
+        h.append('<h3 class="gap">這 10 檔的公司消息（前一交易日收盤後）</h3><div class="news">')
+        h += [f'<div><b>{escape(r["name"])}</b>　{_co_text(I, r["code"])}<br>' + "<br>".join(_link(*x) for x in ns) + "</div>"
+              for r, ns in got if ns]
+        if I["news"] is None or I["co"] is None:
+            h.append('<div class="warn">部分消息抓不到，下單前請自行查證。</div>')
+        none = "、".join(escape(r["name"]) for r, ns in got if not ns)
+        h.append(f'<div class="sub">沒找到新消息：{none}</div></div>' if none else "</div>")
+        world = (I["news"] or {}).get("world")
+        h.append('<h3>國際新聞</h3><div class="news"><div>' + ("<br>".join(_link(*x) for x in world) if world else "抓不到或沒有重大新聞") + "</div></div></div>")
         return "".join(h)
     live = []
     for r in rows:
@@ -261,6 +307,7 @@ def _prep(uni, hist, Q, B, now, opened):
 
 def _live(uni, hist, lenses, phase):
     S, codes = _state(), [s["code"] for s in uni["stocks"]]
+    names = tuple((s["code"], s["name"]) for s in uni["stocks"])
     now = datetime.now(dt.TST)
     if _phase(now) != phase:
         st.rerun()   # 頁面開著過夜也會換成新的一天
@@ -268,7 +315,7 @@ def _live(uni, hist, lenses, phase):
         S.update(q={}, bars={}, q_next=0.0, b_next=0.0, b_at=0.0, fail=0, b_fail=0, day=str(now.date()))
     mins = now.hour * 60 + now.minute
     if mins < 540:
-        st.markdown(_prep(uni, hist, {}, {}, now, False), unsafe_allow_html=True)
+        st.markdown(_prep(uni, hist, {}, {}, now, False, _info(str(now.date()), names, uni["date"])), unsafe_allow_html=True)
         return
     in_hours = now.weekday() < 5 and 540 <= mins < 815
     if in_hours or not S["q"]:
@@ -278,7 +325,7 @@ def _live(uni, hist, lenses, phase):
     Q, B, cur = S["q"], S["bars"], dt.slot_now(asof) if mins < 815 else 99
     iq, ib = Q.get("TWII"), B.get("TWII")
     if mins < 555 and (iq or mins < 542):   # 開盤頭兩分鐘還沒有成交是正常的
-        st.markdown(_prep(uni, hist, Q, B, now, True), unsafe_allow_html=True)
+        st.markdown(_prep(uni, hist, Q, B, now, True, None), unsafe_allow_html=True)
         return
     if not iq:
         st.error("即時報價連不上（Yahoo 與證交所都失敗），正在重試。這段時間不要依畫面操作。")
@@ -329,7 +376,8 @@ def _live(uni, hist, lenses, phase):
 
     show = (act + ([r for r in wait if r["ev"]["wait"]["lots"]] if can_look else []))[:5 if len(act) > 3 else 3]
     if show:
-        h.append('<div class="grid">' + "".join(_card(r, r["q"], k == 0) for k, r in enumerate(show)) + "</div>")
+        I = _info(str(now.date()), names, uni["date"])
+        h.append('<div class="grid">' + "".join(_card(r, r["q"], k == 0, I) for k, r in enumerate(show)) + "</div>")
     elif cur > dt.LAST_SLOT + 1 and not closed:
         h.append('<div class="bar">今天沒有股票符合全部條件，所以沒有推薦。下個交易日 08:30 公布新的預選。</div>')
     if closed:
@@ -414,6 +462,8 @@ def render(off, lens_url):
 | 都鐸・瓊斯 | 先定停損，賣點至少是風險的 2 倍 |
 | 米奈爾維尼 | 標示是否站上月線，不影響訊號 |
 | 巴菲特 | 標示公司體質，不影響訊號。他本人不做當沖 |
+
+**國際盤、營收、新聞**只供參考，不影響選股和買賣點。每 5 分鐘更新；日韓報價約延遲 15 分鐘。新聞標題來自鉅亨網，公告、營收與 EPS 來自證交所。
 
 **均價和量比**從 09:05 起算，和回測一致，所以會和券商 App 略有差異。
 """)
