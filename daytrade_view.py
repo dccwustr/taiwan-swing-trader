@@ -414,6 +414,16 @@ def _verdict():
         return None
 
 
+def _check(day, off):
+    uni = _universe(day, off)
+    I = _info(day, tuple((x["code"], x["name"]) for x in uni["stocks"]), uni["date"])
+    co, nw = I["co"] or {}, I["news"] or {}
+    st.write({"名單": len(uni["stocks"]), "名單日期": uni["date"], "夜盤": I["night"], "美股": len(I["us"] or []),
+              "日韓": len(I["asia"] or []), "營收": sum(v.get("rev") is not None for v in co.values()),
+              "EPS": sum(v.get("eps") is not None for v in co.values()), "國際新聞": len(nw.get("world", [])),
+              "有消息的公司": max(0, len(nw) - 1), "測試時間": f"{datetime.now(dt.TST):%m/%d %H:%M:%S}"})
+
+
 def render(off, lens_url):
     st.markdown(CSS, unsafe_allow_html=True)
     st.markdown("## 當沖選股")
@@ -428,6 +438,9 @@ def render(off, lens_url):
     day, phase = str(now.date()), _phase(now)
     if not _open_today(day):
         st.info("今天休市。下個交易日 08:30 公布預選名單。")
+        return
+    if st.query_params.get("check"):   # 網址加 ?check=1：從雲端主機測試每個資料來源
+        _check(day, off)
         return
     if now.hour * 60 + now.minute < PRE:
         st.fragment(run_every=1)(_wait_page)()
