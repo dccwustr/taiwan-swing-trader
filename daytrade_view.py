@@ -53,6 +53,7 @@ NEED = {"strong": "漲幅超過 1%", "moved": "先拉離均價 1%", "rising": "�
         "touch": "拉回到均價", "turn": "收紅站回均價"}
 GRACE = 8   # 5 分 K 走完後等幾秒才判斷，讓最後幾筆成交進來
 PRE = 510   # 08:30
+HIST_VER = 2   # fetch_history 回傳欄位有變就加 1，否則更新後會讀到舊快取
 RESULT = {"target": "到賣點", "stop": "停損", "time": "13:20 出清"}
 
 
@@ -84,7 +85,7 @@ def _universe(day, _off):
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
-def _history(day, codes):
+def _history(day, codes, ver):
     def one(c):
         for _ in range(2):
             try:
@@ -386,7 +387,7 @@ def render(off, lens_url):
     try:
         with st.spinner("準備今天的名單，第一次約 20 秒…"):
             uni = _universe(day, off)
-            hist = _history(day, tuple(s["code"] for s in uni["stocks"]))
+            hist = _history(day, tuple(s["code"] for s in uni["stocks"]), HIST_VER)
     except Exception as e:
         st.error(f"名單準備失敗：{e}。請稍後重新整理。")
         return
