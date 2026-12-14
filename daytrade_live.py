@@ -223,16 +223,18 @@ def fetch_history(code):
         d = datetime.fromtimestamp(t, TST).date()
         if d < today:
             days.setdefault(d, []).append(k)
-    cum, closes = [], []
+    cum, closes, rng = [], [], []
     for d in sorted(days):
         ks = days[d]
         b = to_5m([x["timestamp"][k] for k in ks], {f: [q[f][k] for k in ks] for f in q}, end_label=False)
         if len(b["s"]):
             closes.append(b["c"][-1])
             cum.append(cum_volume(b))
+            rng.append((b["h"].max() - b["l"].min()) / b["c"][-1])
     if len(cum) < 5:
         return None
-    return {"base": np.mean(cum[-10:], axis=0) / 1000, "ma20": float(np.mean(closes[-20:]))}
+    return {"base": np.mean(cum[-10:], axis=0) / 1000, "ma20": float(np.mean(closes[-20:])),
+            "range": float(np.mean(rng[-5:]))}
 
 
 def cum_volume(b):
@@ -269,6 +271,50 @@ def build_universe(is_blocked=lambda code: False):
         with open(pin, "w", encoding="utf-8") as f:
             json.dump(out, f, ensure_ascii=False)
     return out
+
+
+def is_trading_day(d):
+    """週末與證交所公告的休市日。抓不到休市表就當開市。"""
+    if d.weekday() >= 5:
+        return False
+    try:   # 要指定年份：openapi 那份 12 月就換成明年的，會漏掉 12/25
+        rows = requests.get("https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule",
+                            params={"response": "json", "date": f"{d.year}0101"}, headers=UA, timeout=10).json()["data"]
+    except Exception:
+        return True
+    # 名稱有「交易日」的（開始／最後交易日）仍有交易
+    return not any(r[0] == str(d) and "交易日" not in r[1] for r in rows)
+
+
+def fetch_us():
+    """美股最近一個收盤：[(名稱, 漲跌 %, 日期)]"""
+    names = {"^SOX": "費半", "TSM": "台積電 ADR", "^IXIC": "那斯達克", "^GSPC": "標普 500"}
+    r = requests.get("https://query1.finance.yahoo.com/v8/finance/spark",
+                     params={"symbols": ",".join(names), "range": "5d", "interval": "1d"}, headers=UA, timeout=10)
+    r.raise_for_status()
+    out, x = [], r.json()
+    for s, n in names.items():
+        c = [(t, v) for t, v in zip(x[s]["timestamp"], x[s]["close"]) if v] if s in x else []
+        if len(c) > 1:
+            out.append((n, (c[-1][1] / c[-2][1] - 1) * 100,
+                        datetime.fromtimestamp(c[-1][0], timezone(timedelta(hours=-5))).strftime("%m/%d")))
+    return out
+
+
+def premarket(stocks, hist):
+    """盤前預選：依近 5 日平均振幅排序。這只代表比較容易出現買點，不代表會漲
+    （2026-10 到 12 月測試：振幅前 10 名占全部訊號 36%，隨機是 25%；但沒有任何盤前排序能挑出會賺的）。"""
+    out = []
+    for s in stocks:
+        h = hist.get(s["code"])
+        if not h:
+            continue
+        go = to_tick(s["close"] * 1.01, up=True)
+        stop, _ = plan(go, go * 0.985)   # 停損距離以 1.5% 估算張數
+        lots = size(go, stop)
+        if lots:
+            out.append({**s, "go": go, "range": h["range"], "above": s["close"] > h["ma20"], "lots": lots})
+    return sorted(out, key=lambda r: -r["range"])
 
 
 # ── 盤中狀態 ──────────────────────────────────────────────────────────────────
