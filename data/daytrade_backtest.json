@@ -1,0 +1,59 @@
+{
+ "generated": "2026-12-14",
+ "from": "2026-10-05",
+ "to": "2026-12-11",
+ "stocks": 150,
+ "rules": {
+  "vwap": {
+   "n": 105,
+   "days": 22,
+   "win": 22.9,
+   "net": -1.34,
+   "gross": -0.91,
+   "t": -3.6,
+   "first_half": -1.39,
+   "second_half": -1.29,
+   "avg_pnl": -3249,
+   "tradable": 84,
+   "exits": {
+    "target": 9,
+    "stop": 73,
+    "time": 23
+   }
+  },
+  "breakout": {
+   "n": 288,
+   "days": 23,
+   "win": 24.7,
+   "net": -1.07,
+   "gross": -0.64,
+   "t": -5.0,
+   "first_half": -1.11,
+   "second_half": -1.03,
+   "avg_pnl": -2888,
+   "tradable": 231,
+   "exits": {
+    "target": 23,
+    "stop": 147,
+    "time": 118
+   }
+  },
+  "random": {
+   "n": 370,
+   "days": 24,
+   "win": 20.3,
+   "net": -1.0,
+   "gross": -0.56,
+   "t": -5.2,
+   "first_half": -1.04,
+   "second_half": -0.93,
+   "avg_pnl": -3595,
+   "tradable": 346,
+   "exits": {
+    "target": 42,
+    "stop": 239,
+    "time": 89
+   }
+  }
+ }
+}

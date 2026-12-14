@@ -1,0 +1,317 @@
+# -*- coding: utf-8 -*-
+"""當沖選股頁：每秒報價，排出今天最好的選擇與買點／停損／賣點。只給建議，不下單。規則在 daytrade_live.py。"""
+import json
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from html import escape
+
+import requests
+import streamlit as st
+
+import daytrade_live as dt
+
+CSS = """<style>
+[data-testid="stSidebar"],[data-testid="stSidebarCollapsedControl"],[data-testid="stExpandSidebarButton"],[data-testid="stHeader"]{display:none!important}
+[data-testid="stMainBlockContainer"]{padding-top:28px;max-width:1120px}
+.stApp{background:#060d1a}
+.dt{font-variant-numeric:tabular-nums;color:#dfe6ef}
+.dt .bar{display:flex;flex-wrap:wrap;gap:8px 26px;align-items:baseline;padding:12px 16px;background:#0d1928;border-radius:10px;margin-bottom:14px;font-size:14px}
+.dt .bar b{font-size:20px}.dt .sub{color:#9aa9bd;font-size:13px}
+.dt .up{color:#ff6b66}.dt .dn{color:#35d07f}.dt .warn{color:#ffd166}
+.dt .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:18px}
+.dt .card{background:#0d1928;border:1px solid #22344e;border-radius:12px;padding:16px}
+.dt .card.on{border-color:#ff6b66}
+.dt .top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.dt .nm{font-size:18px;font-weight:700}.dt .px{font-size:26px;font-weight:700;margin:2px 0 10px}
+.dt .px small{font-size:14px;font-weight:600}
+.dt .tag{font-size:13px;font-weight:700;padding:3px 10px;border-radius:6px;background:#1c2b42;color:#c6d2e2;white-space:nowrap}
+.dt .tag.buy{background:#ff6b66;color:#1b0605}.dt .tag.hold{background:#ffd166;color:#241a00}
+.dt .three{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+.dt .three div{background:#14233a;border-radius:8px;padding:8px 10px}
+.dt .three span{display:block;font-size:12.5px;color:#9aa9bd}.dt .three b{font-size:19px}
+.dt .ln{font-size:13px;color:#b9c6d8;line-height:1.65}
+.dt table{width:100%;border-collapse:collapse;font-size:14px;margin:4px 0 18px}
+.dt th{font-size:12.5px;font-weight:600;color:#9aa9bd;text-align:right;padding:6px 8px;border-bottom:1px solid #22344e}
+.dt td{text-align:right;padding:8px;border-bottom:1px solid #16243a;white-space:nowrap}
+.dt th:first-child,.dt td:first-child,.dt .l{text-align:left!important}
+.dt tr.old td{opacity:.45}.dt h3{font-size:16px;margin:6px 0 8px;padding:0}
+.dt .card.best{grid-column:1/-1;padding:20px 22px;border-color:#3a5578}
+.dt .card.best.on{border-color:#ff6b66}
+.dt .best .nm{font-size:24px}.dt .best .px{font-size:36px}.dt .best .three b{font-size:28px}
+.dt .best .three div{padding:12px 16px}.dt .best .ln{font-size:14.5px}
+.dt .act{font-size:16px;font-weight:700;color:#ffd166;margin-bottom:4px}.dt .best .act{font-size:20px}.dt .on .act{color:#ff8f8a}
+.dt .note{font-size:14px;color:#ffd166;margin:-6px 0 14px}
+@media(max-width:820px){.dt .best .three b{font-size:21px}.dt .best .three div{padding:10px}.dt .grid{grid-template-columns:1fr}.dt .m0{display:none}.dt td,.dt th{padding:8px 5px}.dt table{font-size:13.5px}}
+</style>"""
+
+NEED = {"strong": "漲幅超過 1%", "moved": "先拉離均價 1%", "rising": "均價往上", "volume": "量不低於平常",
+        "touch": "拉回到均價", "turn": "收紅站回均價"}
+GRACE = 8   # 5 分 K 走完後等幾秒才判斷，讓最後幾筆成交進來
+RESULT = {"target": "到賣點", "stop": "停損", "time": "13:20 出清"}
+
+
+def hm(slot):
+    m = 540 + slot * 5
+    return f"{m // 60:02d}:{m % 60:02d}"
+
+
+def fp(p):
+    return "—" if p is None else f"{p:,.2f}".rstrip("0").rstrip(".")
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _flags(day, _off):
+    """處置／注意股要最新的，直接抓官方表"""
+    return _off.fetch_official()
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _universe(day, _off):
+    fl = _flags(day, _off)
+    src = fl.get("sources", {})
+    if any(isinstance(src.get(k), str) for k in ("twse_disposal", "twse_attention")):
+        raise RuntimeError("處置／注意股名單抓不到，為了安全先不列股票")
+    return dt.build_universe(lambda c: bool({"disposal", "attention"} & set(_off.flags_for(c + ".TW", fl))))
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def _history(day, codes):
+    def one(c):
+        for _ in range(2):
+            try:
+                return dt.fetch_history(c)
+            except Exception:
+                time.sleep(1)
+        return None
+    with ThreadPoolExecutor(4) as ex:
+        out = dict(zip(codes, ex.map(one, codes)))
+    if sum(v is not None for v in out.values()) < len(codes) / 2:
+        raise RuntimeError("歷史成交量抓不到（Yahoo 可能限流），一分鐘後再試")
+    return out
+
+
+@st.cache_data(ttl=21600, show_spinner=False)
+def _lenses(url):
+    r = requests.get(url, timeout=8)
+    r.raise_for_status()
+    return r.json().get("tickers", {})
+
+
+@st.cache_resource(show_spinner=False)
+def _state():
+    """所有分頁共用一份，開幾個視窗都只抓一次"""
+    return {"q": {}, "q_next": 0.0, "fail": 0, "bars": {}, "b_at": 0.0, "b_next": 0.0, "b_fail": 0}
+
+
+def _refresh(S, codes):
+    now = time.time()
+    if now >= S["q_next"]:
+        S["q_next"] = now + 0.9
+        try:
+            S["q"], S["fail"] = dt.fetch_quotes(codes), 0
+        except Exception:
+            S["fail"] += 1
+            S["q_next"] = now + min(30, 2 ** S["fail"])   # 被限流就放慢，不硬打
+            try:
+                S["q"] = dt.fetch_quotes_mis(codes)
+            except Exception:
+                pass
+    if now >= S["b_next"]:
+        # 平常 10 秒抓一次；每根 5 分 K 走完後 GRACE 秒多抓一次，訊號不會拖太久
+        edge = (now // 300 + 1) * 300 + GRACE + 0.5
+        S["b_next"] = min(now + 10, edge) if edge > now + 1 else now + 10
+        try:
+            S["bars"], S["b_at"], S["b_fail"] = dt.fetch_today_bars(codes), now, 0
+        except Exception:
+            S["b_next"], S["b_fail"] = now + 15, S["b_fail"] + 1
+
+
+def _pct(q):
+    return (q["price"] / q["prev"] - 1) * 100 if q else None
+
+
+def _col(v):
+    return "up" if v and v > 0 else "dn" if v and v < 0 else ""
+
+
+def _lens_text(lens):
+    b = (lens or {}).get("buffett", {})
+    if b.get("score") is None or not b.get("checks"):
+        return "巴菲特體質：無資料"
+    known = sum(v is not None for v in b["checks"].values())
+    return f"巴菲特體質：{b['score']}／{known} 項通過"
+
+
+def _card(r, q, best=False):
+    e, pc = r["ev"], _pct(q)
+    t, w = e["trade"], e.get("wait")
+    p, act = t or w, ""
+    if t and t["fresh"] and not t["lots"]:
+        tag, cls, line = "風險太大，不做", "", "條件到了，但停損太遠"
+    elif t and t["fresh"]:
+        if q["price"] <= t["max_buy"]:
+            tag, cls = "現在可買", "buy"
+            act = f"限價 {fp(t['entry'])} 買進，最高追到 {fp(t['max_buy'])}"
+            line = f"{hm(t['slot'] + 1)} 前沒買到就放棄"
+        else:
+            tag, cls, line = "已漲過頭，不追", "", f"超過 {fp(t['max_buy'])} 就划不來"
+    elif t:
+        tag, cls = "持有中", "hold"
+        line = f"{hm(t['slot'])} 進場，扣成本後目前 <b class='{_col(dt.net_pct(t['entry'], q['price']))}'>{dt.net_pct(t['entry'], q['price']) * 100:+.2f}%</b>"
+    else:
+        miss = [NEED[k] for k in NEED if not e["checks"][k]] + ([] if e["checks"]["market"] else ["大盤轉強"])
+        tag, cls = "還不能買", ""
+        act = f"等{'站回' if q['price'] < w['entry'] else '拉回到'} {fp(w['entry'])} 再買"
+        line = "還缺：" + "、".join(miss) if miss else "條件到齊，等這根 K 棒收完"
+    lots, risk = p["lots"], -dt.net_pct(p["entry"], p["stop"]) * p["entry"] * p["lots"] * 1000
+    sz = f"{lots} 張，約 NT${p['entry'] * lots * 1000:,.0f}；停損約虧 NT${risk:,.0f}" if lots else "一張的風險就超過 NT$7,500，不做"
+    return (f'<div class="card{" best" if best else ""}{" on" if cls == "buy" else ""}"><div class="top"><span class="nm">{"首選　" if best else ""}{escape(r["name"])} '
+            f'<span class="sub">{r["code"]}</span></span><span class="tag {cls}">{tag}</span></div>'
+            f'<div class="px {_col(pc)}">{fp(q["price"])} <small>{pc:+.2f}%</small></div>'
+            f'<div class="three"><div><span>買</span><b>{fp(p["entry"])}</b></div>'
+            f'<div><span>停損</span><b class="dn">{fp(p["stop"])}</b></div>'
+            f'<div><span>賣</span><b class="up">{fp(p["target"])}</b></div></div>'
+            f'{act and "<div class=act>" + act + "</div>"}<div class="ln">{line}<br>{sz}<br>{"站上" if e["above_ma20"] else "低於"}月線，{_lens_text(r["lens"])}</div></div>')
+
+
+def _live(uni, hist, lenses):
+    S, codes = _state(), [s["code"] for s in uni["stocks"]]
+    now = datetime.now(dt.TST)
+    mins = now.hour * 60 + now.minute
+    in_hours = now.weekday() < 5 and 540 <= mins < 815
+    if in_hours or not S["q"]:
+        _refresh(S, codes)
+    # 用「K 棒抓取時間」而不是現在時間判斷哪幾根走完，舊資料才不會被當成已收盤
+    asof = datetime.fromtimestamp(max(S["b_at"] - GRACE, 0), dt.TST)
+    Q, B, cur = S["q"], S["bars"], dt.slot_now(asof) if mins < 815 else 99
+    iq, ib = Q.get("TWII"), B.get("TWII")
+    if not iq:
+        st.error("即時報價連不上（Yahoo 與證交所都失敗），正在重試。這段時間不要依畫面操作。")
+        return
+    if not ib and S["b_fail"]:
+        st.error("今天的 K 棒抓不到，買賣點無法計算，正在重試。")
+        return
+    if not ib:
+        st.info("今天還沒有盤中資料。09:00 開盤後會自動開始；訊號時段 09:15–11:05。")
+        return
+    mkt = dt.market_up_map(ib, iq["prev"])
+    done = [int(s) for s in ib["s"] if s < cur]
+    up = bool(done) and mkt[done[-1]]
+
+    rows = []
+    for s in uni["stocks"]:
+        c = s["code"]
+        q, b = Q.get(c), B.get(c)
+        if not q or not b:
+            continue
+        ev = dt.evaluate(b, hist.get(c), q["prev"], q["limit_up"] or q["prev"] * 1.1, mkt, cur)
+        if ev:
+            rows.append({"code": c, "name": s["name"], "q": q, "ev": ev, "lens": lenses.get(c + ".TW")})
+
+    act = [r for r in rows if r["ev"]["trade"] and r["ev"]["trade"]["result"] == "open"]
+    act = [r for r in act if r["ev"]["trade"]["lots"]]
+    act.sort(key=lambda r: (not r["ev"]["trade"]["fresh"], -r["ev"]["trade"]["slot"]))
+    closed = [r for r in rows if r["ev"]["trade"] and r["ev"]["trade"]["result"] != "open"]
+    can_enter = dt.FIRST_SLOT < cur <= dt.LAST_SLOT + 1
+    wait = [r for r in rows if not r["ev"]["trade"] and r["ev"].get("wait")]
+    wait.sort(key=lambda r: (not r["ev"]["checks"]["strong"], -sum(r["ev"]["checks"].values()), abs(r["q"]["price"] / r["ev"]["vwap"] - 1)))
+
+    ages = [time.time() - r["q"]["at"] for r in rows if r["q"]["at"]]
+    age = min(ages) if ages else None
+    bar_old = time.time() - S["b_at"] > 60
+    light = ('<b class="up">大盤轉強，可以找買點</b>' if up else f'<b class="warn">{"大盤在漲但低於今日均線，先等" if iq["price"] > iq["prev"] else "大盤下跌，先不進場"}</b>')
+    if not can_enter:
+        light = f'<b class="warn">{"09:15 才開始找買點" if cur <= dt.FIRST_SLOT else "已過 11:05，今天不再進場"}</b>'
+    fresh = f"最新成交 {age:.0f} 秒前" if in_hours and age is not None else "收盤資料"
+    src = rows[0]["q"]["src"] if rows else ""
+    h = [f'<div class="dt"><div class="bar">{light}<span>加權 {iq["price"]:,.0f} '
+         f'<span class="{_col(_pct(iq))}">{_pct(iq):+.2f}%</span></span>'
+         f'<span>{now:%H:%M:%S}</span><span class="{"warn" if in_hours and (age or 99) > 15 else "sub"}">{fresh}，{src}</span></div>']
+    if in_hours and bar_old:
+        h.append('<div class="bar warn">K 棒資料超過一分鐘沒更新，買賣點可能過期。</div>')
+
+    show = (act + ([r for r in wait if r["ev"]["wait"]["lots"]] if can_enter else []))[:5 if len(act) > 3 else 3]
+    if show:
+        h.append('<div class="grid">' + "".join(_card(r, r["q"], k == 0) for k, r in enumerate(show)) + "</div>")
+    elif cur > dt.LAST_SLOT + 1 and not closed:
+        h.append('<div class="bar">今天沒有股票符合全部條件，所以沒有推薦。下次 09:15 再開始找。</div>')
+    if closed:
+        pn = [dt.net_pct(r["ev"]["trade"]["entry"], r["ev"]["trade"]["exit"]) * 100 for r in closed]
+        h.append(f'<h3>今天已結束的建議：{len(pn)} 筆，{sum(x > 0 for x in pn)} 筆賺，平均 '
+                 f'<span class="{_col(sum(pn))}">{sum(pn) / len(pn):+.2f}%</span></h3>'
+                 '<table><tr><th>股票</th><th>進場</th><th>買</th><th>出場</th><th>賣</th><th class="m0">原因</th><th>淨損益</th></tr>')
+        for r, x in zip(closed, pn):
+            t = r["ev"]["trade"]
+            h.append(f'<tr><td>{escape(r["name"])}</td><td>{hm(t["slot"])}</td><td>{fp(t["entry"])}</td><td>{hm(t["exit_slot"])}</td>'
+                     f'<td>{fp(t["exit"])}</td><td class="m0">{RESULT[t["result"]]}</td><td class="{_col(x)}">{x:+.2f}%</td></tr>')
+        h.append("</table>")
+
+    rest = [r for r in wait if r not in show][:12]
+    if rest:
+        h.append('<h3>觀察名單</h3><table><tr><th>股票</th><th>現價</th><th>漲跌</th><th>均價</th><th class="m0">量比</th>'
+                 '<th class="m0">條件</th></tr>')
+        for r in rest:
+            q, e = r["q"], r["ev"]
+            old = in_hours and q["at"] and time.time() - q["at"] > 60
+            rv = "—" if e["rvol"] is None else f'{e["rvol"]:.1f}'
+            h.append(f'<tr class="{"old" if old else ""}"><td>{escape(r["name"])} <span class="sub">{r["code"]}</span></td>'
+                     f'<td>{fp(q["price"])}</td><td class="{_col(_pct(q))}">{_pct(q):+.2f}%</td><td>{e["vwap"]:,.2f}</td>'
+                     f'<td class="m0">{rv}</td><td class="m0">{sum(e["checks"].values())}／7</td></tr>')
+        h.append('</table>')
+    st.markdown("".join(h) + "</div>", unsafe_allow_html=True)
+
+
+def _verdict():
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "daytrade_backtest.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def render(off, lens_url):
+    st.markdown(CSS, unsafe_allow_html=True)
+    st.markdown("## 當沖選股")
+    bt = _verdict()
+    if bt:
+        v = bt["rules"]["vwap"]
+        tail = "目前照做會賠錢，先別用真錢。" if v["net"] <= 0 else ""
+        st.markdown(f'<div class="dt"><div class="note">回測 {bt["from"][5:].replace("-", "/")} 到 {bt["to"][5:].replace("-", "/")}：'
+                    f'{v["n"]} 筆建議，勝率 {v["win"]:.0f}%，扣成本後平均每筆 {v["net"]:+.2f}%。{tail}</div></div>',
+                    unsafe_allow_html=True)
+    day = str(datetime.now(dt.TST).date())
+    try:
+        with st.spinner("準備今天的名單，第一次約 20 秒…"):
+            uni = _universe(day, off)
+            hist = _history(day, tuple(s["code"] for s in uni["stocks"]))
+    except Exception as e:
+        st.error(f"名單準備失敗：{e}。請稍後重新整理。")
+        return
+    try:
+        lenses = _lenses(lens_url)
+    except Exception:
+        lenses = {}
+
+    st.fragment(run_every=1)(_live)(uni, hist, lenses)
+
+    with st.expander("規則與大師想法"):
+        st.markdown(f"""
+**名單**：{uni['date']} 上市成交金額前 {dt.TOP_N} 名，排除處置股、注意股、不能當沖的，以及一張超過 NT\\$50 萬的（零股不能當沖）。
+
+**買**：大盤高於昨收和當日平均；個股漲超過 1%、先拉開再回到均價附近，5 分 K 收紅站回，量不低於平常。時間 09:15–11:05，每檔一天一次。
+
+**賣**：先碰到哪個就出：停損（近三根低點下一檔，0.8% 到 2.5%）、賣點（風險的 2 倍）、或 13:20 全部出清。
+
+**張數**：一筆最多虧 NT\\$7,500，含手續費與當沖稅。資本以 NT\\$50 萬計。
+
+| 大師 | 用在哪裡 |
+|---|---|
+| 李佛摩、歐尼爾 | 大盤轉強才進場，而且要有量 |
+| 都鐸・瓊斯 | 先定停損，賣點至少是風險的 2 倍 |
+| 米奈爾維尼 | 標示是否站上月線，不影響訊號 |
+| 巴菲特 | 標示公司體質，不影響訊號。他本人不做當沖 |
+
+**均價和量比**從 09:05 起算，和回測一致，所以會和券商 App 略有差異。
+""")
