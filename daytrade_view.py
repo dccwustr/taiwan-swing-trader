@@ -22,6 +22,10 @@ CSS = """<style>
 [data-testid="stButtonGroup"] button p{font-size:16px}
 [data-testid="stCheckbox"] label p,[data-testid="stToggle"] label p{font-size:16px;font-weight:600}
 [data-testid="stCheckbox"],[data-testid="stToggle"]{padding-top:8px}
+.dt .kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:4px 0 10px}
+.dt .kpi span{display:block;font-size:13px;color:#8b98a9;margin-bottom:2px}
+.dt .kpi b{font-size:26px;font-weight:600}
+@media (max-width:640px){.dt .kpi{grid-template-columns:1fr 1fr;gap:14px 12px}.dt .kpi b{font-size:22px}}
 .dt .ttl{font-size:26px;font-weight:700;margin:0 0 6px;padding:0;letter-spacing:.02em}
 .dt .sub{color:#8b97a8;font-size:13px}
 .dt .up{color:#ff6b66}.dt .dn{color:#3ccf86}.dt .warn{color:#f2c94c}
@@ -460,11 +464,11 @@ def _sim_panel(mode):
         return
     got = t[t["note"].isna()]
     win = (got["pnl"] > 0).mean() * 100 if len(got) else 0
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("紀錄天數", f"{len(d)} 天")
-    c2.metric("成交筆數", f"{len(got)} 筆")
-    c3.metric("勝率", f"{win:.0f}%")
-    c4.metric("累計損益 NT\\$", f"{int(d['pnl'].sum()):+,}")
+    tot = int(d["pnl"].sum())
+    st.markdown('<div class="dt"><div class="kpi">' + "".join(
+        f'<div><span>{k}</span><b class="{c}">{v}</b></div>' for k, v, c in (
+            ("紀錄天數", f"{len(d)} 天", ""), ("成交筆數", f"{len(got)} 筆", ""), ("勝率", f"{win:.0f}%", ""),
+            ("累計損益 NT$", f"{tot:+,}", _col(tot)))) + "</div></div>", unsafe_allow_html=True)
     st.caption(f"{MODES[mode]}模式。每天收盤後照頁面規則自動模擬，資本 NT\\$50 萬，同時持有不超過 NT\\$50 萬；"
                "已記錄的日子不會改寫。「當日」＝收盤後用頁面同一份資料算的，應與頁面一致；"
                "「回補」＝事後用歷史 5 分 K 補算，價格可能差一檔。")
