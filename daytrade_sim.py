@@ -30,7 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PUB = os.path.expanduser("~/.stock_picks/daytrade-sim-pub")   # daytrade-sim 分支的工作目錄
 BRANCH = "daytrade-sim"
 STATE = os.path.expanduser("~/.stock_picks/daytrade_sim_state")   # 每天早上存下頁面用的名單
-FIRST_DAY = "2026-12-01"   # 第一次執行時從這天回補
+FIRST_DAY = "2026-12-17"   # 紀錄從這天開始（Derek 2026-12-16：之前的回補紀錄全部清掉）
 TRADE_COLS = ["date", "mode", "code", "name", "buy_time", "buy", "stop", "target", "sell_time", "sell",
               "result", "lots", "cost", "pnl", "pnl_pct", "note", "source"]
 DAY_COLS = ["date", "mode", "signals", "trades", "wins", "pnl", "cum_pnl"]
