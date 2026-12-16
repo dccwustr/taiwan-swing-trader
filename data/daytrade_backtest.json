@@ -22,20 +22,20 @@
    }
   },
   "aggr": {
-   "n": 31,
-   "days": 18,
-   "win": 32.3,
-   "net": -0.67,
-   "gross": -0.23,
-   "t": -2.6,
-   "first_half": -0.52,
-   "second_half": -0.93,
-   "avg_pnl": -1569,
-   "tradable": 30,
+   "n": 85,
+   "days": 29,
+   "win": 24.7,
+   "net": -1.07,
+   "gross": -0.64,
+   "t": -3.1,
+   "first_half": -1.18,
+   "second_half": -0.88,
+   "avg_pnl": -3015,
+   "tradable": 73,
    "exits": {
-    "target": 5,
-    "stop": 16,
-    "time": 10
+    "target": 11,
+    "stop": 51,
+    "time": 23
    }
   },
   "breakout": {

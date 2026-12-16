@@ -74,7 +74,7 @@ def simulate(rule, D, days, mkts):
                 continue
             e = dt.to_tick(b["o"][i + 1] + dt.tick(b["o"][i + 1]), up=True)
             if rule == "aggr":
-                stop, target = dt.plan_aggr(e, dt.vwap_of(b)[0][i], lu)
+                stop, target = dt.plan_aggr(e, dt.anchor(b, i, dt.vwap_of(b)[0]), lu)
                 rp = dt.AGGR["risk_pct"]
             else:
                 stop, target = dt.plan(e, b["l"][max(0, i - 2):i + 1].min())

@@ -32,7 +32,7 @@ LOCK_BUFFER = 0.985          # 離漲停 1.5% 內不進場
 
 # 高風險高報酬模式「追強勢突破」：不看大盤；漲 >3% 的股票創今日新高、量是平常 2 倍、站在均價上收紅。
 # 停損放在均價下一檔（1.5%–4%），目標 3 倍風險（漲停價封頂），每筆最多虧 2%（NT$10,000，CLAUDE.md 上限）。
-AGGR = {"risk_pct": 0.02, "rr": 3.0, "min_up": 0.03, "rvol": 2.0, "first": 2, "last": 30,
+AGGR = {"risk_pct": 0.02, "rr": 3.0, "min_up": 0.03, "rvol": 2.0, "first": 0, "last": 30, "pre": 525,
         "stop_min": 0.015, "stop_max": 0.04}
 
 
@@ -112,13 +112,20 @@ def checks_aggr(b, i, vw, cv, base, prev):
     rvol = cv[i] / base[s] if base is not None and base[s] > 0 else None
     ok = not np.isnan(vw[i])
     c = b["c"][i]
+    # 第一根（09:00–09:05）沒有前高也沒有歷史量可比：改成「收在這根上 1/4」，量不檢查
+    first = i == 0 and s == 0
     return {
         "strong": bool(c > prev * (1 + AGGR["min_up"])),
-        "high": bool(i > 0 and c > b["h"][:i].max()),
-        "above": bool(ok and c > vw[i]),
-        "volume": bool(rvol is not None and rvol >= AGGR["rvol"]),
+        "high": bool(c >= b["h"][0] - 0.25 * (b["h"][0] - b["l"][0]) if first else i > 0 and c > b["h"][:i].max()),
+        "above": bool(ok and c > vw[i]) if not first else True,
+        "volume": True if first else bool(rvol is not None and rvol >= AGGR["rvol"]),
         "turn": bool(c > b["o"][i]),
     }, rvol
+
+
+def anchor(b, i, vw):
+    """停損參考：均價；第一根還沒有均價就用這根低點"""
+    return b["l"][i] if np.isnan(vw[i]) else vw[i]
 
 
 def plan_aggr(entry, vwap, limit_up):
@@ -130,13 +137,13 @@ def plan_aggr(entry, vwap, limit_up):
 
 def first_signal_aggr(b, base, prev, limit_up, n_done):
     vw, cv = vwap_of(b)
-    for i in range(1, n_done):
+    for i in range(0, n_done):
         if not AGGR["first"] <= int(b["s"][i]) <= AGGR["last"]:
             continue
         c, _ = checks_aggr(b, i, vw, cv, base, prev)
         if all(c.values()):
             e = b["c"][i] + tick(b["c"][i])
-            return i if room_ok(e, vw[i], limit_up) else None
+            return i if room_ok(e, anchor(b, i, vw), limit_up) else None
     return None
 
 
@@ -393,17 +400,17 @@ def evaluate(b, hist, prev, limit_up, mkt, cur_slot, mode="safe"):
         filled = i + 1 < len(b["s"])
         ref = b["o"][i + 1] if filled else b["c"][i]
         entry = to_tick(ref + tick(ref), up=True)
-        stop, target = (plan_aggr(entry, vw[i], limit_up) if aggr
+        stop, target = (plan_aggr(entry, anchor(b, i, vw), limit_up) if aggr
                         else plan(entry, b["l"][max(0, i - 2):i + 1].min()))
         why, x, k = walk(b, i + 1, stop, target) if filled else ("open", None, i)
         out["trade"] = {"slot": int(b["s"][i]) + 1, "entry": entry, "stop": stop, "target": target, "result": why,
                         "exit": x, "exit_slot": int(b["s"][k]), "fresh": cur_slot <= b["s"][i] + 1 and why == "open",
                         "max_buy": to_tick(entry + 0.3 * (entry - stop)), "lots": size(entry, stop, rp)}
-    elif out["vwap"] and aggr:
-        hi = float(b["h"][:done].max())
+    elif aggr:
+        hi, a = float(b["h"][:done].max()), float(anchor(b, last, vw))
         e = to_tick(hi + tick(hi), up=True)
-        if chk["strong"] and room_ok(e, out["vwap"], limit_up):   # 只列已經夠強、上面還有空間的
-            stop, target = plan_aggr(e, out["vwap"], limit_up)
+        if chk["strong"] and room_ok(e, a, limit_up):   # 只列已經夠強、上面還有空間的
+            stop, target = plan_aggr(e, a, limit_up)
             out["wait"] = {"entry": e, "stop": stop, "target": target, "lots": size(e, stop, rp)}
     elif out["vwap"]:
         e = to_tick(out["vwap"] + tick(out["vwap"]), up=True)
