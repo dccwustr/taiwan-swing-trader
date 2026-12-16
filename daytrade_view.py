@@ -15,39 +15,41 @@ import daytrade_live as dt
 
 CSS = """<style>
 [data-testid="stSidebar"],[data-testid="stSidebarCollapsedControl"],[data-testid="stExpandSidebarButton"],[data-testid="stHeader"]{display:none!important}
-[data-testid="stMainBlockContainer"]{padding-top:28px;max-width:1120px}
-.stApp{background:#060d1a}
-.dt{font-variant-numeric:tabular-nums;color:#dfe6ef}
-.dt .bar{display:flex;flex-wrap:wrap;gap:8px 26px;align-items:baseline;padding:12px 16px;background:#0d1928;border-radius:10px;margin-bottom:14px;font-size:14px}
-.dt .bar b{font-size:20px}.dt .sub{color:#9aa9bd;font-size:13px}
-.dt .up{color:#ff6b66}.dt .dn{color:#35d07f}.dt .warn{color:#ffd166}
-.dt .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:18px}
-.dt .card{background:#0d1928;border:1px solid #22344e;border-radius:12px;padding:16px}
+[data-testid="stMainBlockContainer"]{padding-top:32px;max-width:760px}
+.stApp{background:#0b1220}
+.dt{font-variant-numeric:tabular-nums;color:#e6ebf2;font-size:15px;line-height:1.55}
+[data-testid="stButtonGroup"] button{min-height:44px;padding:0 22px;font-size:16px;font-weight:600}
+[data-testid="stButtonGroup"] button p{font-size:16px}
+[data-testid="stCheckbox"] label p,[data-testid="stToggle"] label p{font-size:16px;font-weight:600}
+[data-testid="stCheckbox"],[data-testid="stToggle"]{padding-top:8px}
+.dt .ttl{font-size:26px;font-weight:700;margin:0 0 6px;padding:0;letter-spacing:.02em}
+.dt .sub{color:#8b97a8;font-size:13px}
+.dt .up{color:#ff6b66}.dt .dn{color:#3ccf86}.dt .warn{color:#f2c94c}
+.dt .note{font-size:13px;color:#8b97a8;margin:2px 0 18px}
+.dt .bar{display:flex;flex-wrap:wrap;gap:4px 18px;align-items:baseline;padding:0 0 14px;margin-bottom:16px;border-bottom:1px solid #1d2a3d;font-size:13px;color:#8b97a8}
+.dt .bar b{font-size:17px;color:#e6ebf2}.dt .bar b.up{color:#ff6b66}.dt .bar b.warn{color:#f2c94c}
+.dt .steps{display:flex;gap:18px;margin:0 0 10px;font-size:13px;color:#5d6b80}
+.dt .steps div{padding:0}.dt .steps b{margin-right:4px;font-weight:600}
+.dt .steps .now{color:#f2c94c;font-weight:700}
+.dt .card{border:1px solid #22324a;border-radius:14px;padding:22px 24px;margin-bottom:18px;background:#0f1828}
 .dt .card.on{border-color:#ff6b66}
-.dt .top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
-.dt .nm{font-size:18px;font-weight:700}.dt .px{font-size:26px;font-weight:700;margin:2px 0 10px}
-.dt .px small{font-size:14px;font-weight:600}
-.dt .tag{font-size:13px;font-weight:700;padding:3px 10px;border-radius:6px;background:#1c2b42;color:#c6d2e2;white-space:nowrap}
-.dt .tag.buy{background:#ff6b66;color:#1b0605}.dt .tag.hold{background:#ffd166;color:#241a00}
-.dt .three{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
-.dt .three div{background:#14233a;border-radius:8px;padding:8px 10px}
-.dt .three span{display:block;font-size:12.5px;color:#9aa9bd}.dt .three b{font-size:19px}
-.dt .ln{font-size:13px;color:#b9c6d8;line-height:1.65}
+.dt .top{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.dt .nm{font-size:20px;font-weight:700}
+.dt .px{font-size:20px;font-weight:700}.dt .px small{font-size:13px;font-weight:600;margin-left:4px}
+.dt .act{font-size:24px;font-weight:700;margin:14px 0 16px;color:#f2c94c;line-height:1.35}
+.dt .act.buy{color:#ff6b66}.dt .act.hold{color:#e6ebf2}
+.dt .three{display:grid;grid-template-columns:repeat(3,1fr);gap:0;margin-bottom:14px;border-top:1px solid #1d2a3d;border-bottom:1px solid #1d2a3d}
+.dt .three div{padding:10px 0}.dt .three div+div{padding-left:16px;border-left:1px solid #1d2a3d}
+.dt .three span{display:block;font-size:12.5px;color:#8b97a8}.dt .three b{font-size:24px;font-weight:700}
+.dt .ln{font-size:14px;color:#b6c1d1}.dt .ln.sub{font-size:13px;color:#8b97a8;margin-top:2px}
 .dt table{width:100%;border-collapse:collapse;font-size:14px;margin:4px 0 18px}
-.dt th{font-size:12.5px;font-weight:600;color:#9aa9bd;text-align:right;padding:6px 8px;border-bottom:1px solid #22344e}
-.dt td{text-align:right;padding:8px;border-bottom:1px solid #16243a;white-space:nowrap}
+.dt th{font-size:12.5px;font-weight:500;color:#8b97a8;text-align:right;padding:6px 8px;border-bottom:1px solid #1d2a3d}
+.dt td{text-align:right;padding:9px 8px;border-bottom:1px solid #141f30;white-space:nowrap}
 .dt th:first-child,.dt td:first-child,.dt .l{text-align:left!important}
-.dt tr.old td{opacity:.45}.dt h3{font-size:16px;margin:6px 0 8px;padding:0}
-.dt .card.best{grid-column:1/-1;padding:20px 22px;border-color:#3a5578}
-.dt .card.best.on{border-color:#ff6b66}
-.dt .best .nm{font-size:24px}.dt .best .px{font-size:36px}.dt .best .three b{font-size:28px}
-.dt .best .three div{padding:12px 16px}.dt .best .ln{font-size:14.5px}
-.dt .act{font-size:16px;font-weight:700;color:#ffd166;margin-bottom:4px}.dt .best .act{font-size:20px}.dt .on .act{color:#ff8f8a}
-.dt .note{font-size:14px;color:#ffd166;margin:-6px 0 14px}
-.dt .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}
-.dt .steps div{background:#0d1928;border-radius:8px;padding:9px 14px;font-size:14px;color:#9aa9bd}
-.dt .steps b{font-size:16px;margin-right:6px}.dt .steps .now{background:#ffd166;color:#241a00;font-weight:700}
-@media(max-width:820px){.dt .steps div{padding:8px 10px;font-size:13px}.dt .steps b{display:block}.dt .best .three b{font-size:21px}.dt .best .three div{padding:10px}.dt .grid{grid-template-columns:1fr}.dt .m0{display:none}.dt td,.dt th{padding:8px 5px}.dt table{font-size:13.5px}}
+.dt tr.old td{opacity:.45}.dt h3{font-size:15px;font-weight:600;margin:8px 0 6px;padding:0}
+.dt table.alt th:first-child{color:#e6ebf2;font-weight:600}
+@media(max-width:640px){.dt .act{font-size:20px}.dt .three b{font-size:20px}.dt .card{padding:18px}.dt .m0{display:none}.dt td,.dt th{padding:8px 5px}.dt table{font-size:13.5px}.dt .steps{gap:12px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>"""
 
 NEED = {"strong": "漲幅超過 1%", "moved": "先拉離均價 1%", "rising": "均價往上", "volume": "量不低於平常",
@@ -185,8 +187,9 @@ def _lens_text(lens):
     return f"巴菲特體質：{b['score']}／{known} 項通過"
 
 
-def _card(r, q, best=False, mode="safe"):
-    e, pc = r["ev"], _pct(q)
+def _todo(r, q, mode="safe"):
+    """一檔股票現在該做什麼：標題（動作）、說明、張數"""
+    e = r["ev"]
     aggr = mode == "aggr"
     t, w = e["trade"], e.get("wait")
     p, act = t or w, ""
@@ -220,14 +223,35 @@ def _card(r, q, best=False, mode="safe"):
             act = f"等{'站回' if q['price'] < w['entry'] else '拉回到'} {fp(w['entry'])} 再買"
             line = "還缺：" + "、".join(miss) if miss else "條件到齊，等這根 K 棒收完"
     lots, risk = p["lots"], -dt.net_pct(p["entry"], p["stop"]) * p["entry"] * p["lots"] * 1000
-    sz = f"{lots} 張，約 NT${p['entry'] * lots * 1000:,.0f}；停損約虧 NT${risk:,.0f}" if lots else f"一張的風險就超過 NT${_risk_nt(mode):,.0f}，不做"
-    return (f'<div class="card{" best" if best else ""}{" on" if cls == "buy" else ""}"><div class="top"><span class="nm">{"首選　" if best else ""}{escape(r["name"])} '
-            f'<span class="sub">{r["code"]}</span></span><span class="tag {cls}">{tag}</span></div>'
-            f'<div class="px {_col(pc)}">{fp(q["price"])} <small>{pc:+.2f}%</small></div>'
-            f'<div class="three"><div><span>{"突破才買" if aggr and not t else "買"}</span><b>{fp(p["entry"])}</b></div>'
+    sz = f"{lots} 張 · 約 NT${p['entry'] * lots * 1000:,.0f} · 停損最多虧 NT${risk:,.0f}" if lots else f"一張的風險就超過 NT${_risk_nt(mode):,.0f}，不做"
+    return {"tag": tag, "cls": cls, "head": act or tag, "line": line, "sz": sz, "p": p, "t": t, "aggr": aggr}
+
+
+def _card(r, q, mode="safe"):
+    """首選：一個大標題告訴你現在做什麼，下面三個價格，一行張數"""
+    x, pc = _todo(r, q, mode), _pct(q)
+    p = x["p"]
+    return (f'<div class="card{" on" if x["cls"] == "buy" else ""}">'
+            f'<div class="top"><span class="nm">{escape(r["name"])} <span class="sub">{r["code"]}</span></span>'
+            f'<span class="px {_col(pc)}">{fp(q["price"])} <small>{pc:+.2f}%</small></span></div>'
+            f'<div class="act {x["cls"]}">{x["head"]}</div>'
+            f'<div class="three"><div><span>{"突破才買" if x["aggr"] and not x["t"] else "買"}</span><b>{fp(p["entry"])}</b></div>'
             f'<div><span>停損</span><b class="dn">{fp(p["stop"])}</b></div>'
             f'<div><span>賣</span><b class="up">{fp(p["target"])}</b></div></div>'
-            f'{act and "<div class=act>" + act + "</div>"}<div class="ln">{line}<br>{sz}<br>{f"在 {hm((_pre(mode) - 540) // 5)} 名單內，" if r["pre"] else ""}{"站上" if e["above_ma20"] else "低於"}月線，{_lens_text(r["lens"])}</div></div>')
+            f'<div class="ln">{x["line"]}</div><div class="ln sub">{x["sz"]}</div></div>')
+
+
+def _rows(rs, mode="safe"):
+    """其他候選：一檔一行"""
+    h = ['<table class="alt"><tr><th>其他候選</th><th>現價</th><th>買</th><th class="m0">停損</th><th>賣</th><th>現在</th></tr>']
+    for r in rs:
+        x, q = _todo(r, r["q"], mode), r["q"]
+        p = x["p"]
+        h.append(f'<tr><td>{escape(r["name"])} <span class="sub">{r["code"]}</span></td>'
+                 f'<td class="{_col(_pct(q))}">{fp(q["price"])}</td><td>{fp(p["entry"])}</td>'
+                 f'<td class="m0 dn">{fp(p["stop"])}</td><td class="up">{fp(p["target"])}</td>'
+                 f'<td class="{"up" if x["cls"] == "buy" else "sub"}">{x["tag"]}</td></tr>')
+    return "".join(h) + "</table>"
 
 
 def _phase(now, mode="safe"):
@@ -373,7 +397,9 @@ def _live(uni, hist, lenses, phase, mode="safe"):
 
     show = (act + ([r for r in wait if r["ev"]["wait"]["lots"]] if can_look else []))[:5 if len(act) > 3 else 3]
     if show:
-        h.append('<div class="grid">' + "".join(_card(r, r["q"], k == 0, mode) for k, r in enumerate(show)) + "</div>")
+        h.append(_card(show[0], show[0]["q"], mode))
+        if len(show) > 1:
+            h.append(_rows(show[1:], mode))
     elif cur > last + 1 and not closed:
         h.append('<div class="bar">今天沒有股票符合全部條件，所以沒有推薦。下個交易日 08:30 公布新的預選。</div>')
     if closed:
@@ -387,9 +413,11 @@ def _live(uni, hist, lenses, phase, mode="safe"):
                      f'<td>{fp(t["exit"])}</td><td class="m0">{RESULT[t["result"]]}</td><td class="{_col(x)}">{x:+.2f}%</td></tr>')
         h.append("</table>")
 
+    st.markdown("".join(h) + "</div>", unsafe_allow_html=True)
+    h = ['<div class="dt">']
     rest = [r for r in wait if r not in show][:12]
     if rest:
-        h.append('<h3>觀察名單</h3><table><tr><th>股票</th><th>現價</th><th>漲跌</th><th>均價</th><th class="m0">量比</th>'
+        h.append('<table><tr><th>股票</th><th>現價</th><th>漲跌</th><th>均價</th><th class="m0">量比</th>'
                  '<th class="m0">條件</th></tr>')
         for r in rest:
             q, e = r["q"], r["ev"]
@@ -399,7 +427,67 @@ def _live(uni, hist, lenses, phase, mode="safe"):
                      f'<td>{fp(q["price"])}</td><td class="{_col(_pct(q))}">{_pct(q):+.2f}%</td><td>{fp(e["vwap"])}</td>'
                      f'<td class="m0">{rv}</td><td class="m0">{sum(e["checks"].values())}／{len(e["checks"])}</td></tr>')
         h.append('</table>')
-    st.markdown("".join(h) + "</div>", unsafe_allow_html=True)
+        with st.expander(f"觀察名單（{len(rest)} 檔，條件還沒到齊）"):
+            st.markdown("".join(h) + "</div>", unsafe_allow_html=True)
+
+
+SIM_URL = "https://raw.githubusercontent.com/dccwustr/taiwan-swing-trader/daytrade-sim/sim/"
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _sim(name):
+    import io
+    import pandas as pd
+    local = os.environ.get("DAYTRADE_SIM_DIR")   # 本機預覽用
+    if local:
+        return pd.read_csv(os.path.join(local, name), dtype={"code": str})
+    r = requests.get(SIM_URL + name, timeout=10)
+    r.raise_for_status()
+    return pd.read_csv(io.StringIO(r.text), dtype={"code": str})
+
+
+def _sim_panel(mode):
+    """每天收盤後的模擬紀錄（Mac 上的 daytrade_sim.py 產生）。只在打開按鈕時才載入"""
+    try:
+        days, trades = _sim("days.csv"), _sim("trades.csv")
+    except Exception as e:
+        st.warning(f"模擬紀錄抓不到：{e}")
+        return
+    d = days[days["mode"] == mode].sort_values("date", ascending=False)
+    t = trades[trades["mode"] == mode]
+    if d.empty:
+        st.info("還沒有紀錄。")
+        return
+    got = t[t["note"].isna()]
+    win = (got["pnl"] > 0).mean() * 100 if len(got) else 0
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("紀錄天數", f"{len(d)} 天")
+    c2.metric("成交筆數", f"{len(got)} 筆")
+    c3.metric("勝率", f"{win:.0f}%")
+    c4.metric("累計損益", f"NT${int(d['pnl'].sum()):+,}")
+    st.caption(f"{MODES[mode]}模式。每天收盤後照頁面規則自動模擬，資本 NT\\$50 萬，同時持有不超過 NT\\$50 萬；"
+               "已記錄的日子不會改寫。「當日」＝收盤後用頁面同一份資料算的，應與頁面一致；"
+               "「回補」＝事後用歷史 5 分 K 補算，價格可能差一檔。")
+    nt = lambda v: f"{int(v):+,}"
+    src = trades.groupby(["date", "mode"])["source"].first() if "source" in trades else None
+    show = d.assign(來源=[src.get((x, mode), "回補") if src is not None else "" for x in d["date"]],
+                    當日損益=d["pnl"].map(nt), 累計=d["cum_pnl"].map(nt))
+    show["來源"] = show["來源"].fillna("回補")
+    st.dataframe(show.rename(columns={"date": "日期", "signals": "訊號", "trades": "成交", "wins": "賺",
+                                      "當日損益": "當日損益 NT$", "累計": "累計 NT$"})[
+                     ["日期", "訊號", "成交", "賺", "當日損益 NT$", "累計 NT$", "來源"]],
+                 hide_index=True, use_container_width=True)
+    day = st.selectbox("看某一天的交易", d["date"].tolist(), key="sim_day")
+    x = t[t["date"] == day]
+    if x.empty:
+        st.caption("這天沒有訊號。")
+        return
+    st.dataframe(x.assign(股票=x["name"] + " " + x["code"], 備註=x["note"].fillna(""),
+                          pnl=x["pnl"].map(nt), cost=x["cost"].map(lambda v: f"{int(v):,}")).rename(columns={
+        "buy_time": "買進", "buy": "買價", "stop": "停損", "target": "賣點", "sell_time": "出場", "sell": "賣價",
+        "result": "原因", "lots": "張", "cost": "金額 NT$", "pnl": "損益 NT$", "pnl_pct": "淨 %"})[
+        ["股票", "買進", "買價", "停損", "賣點", "出場", "賣價", "原因", "張", "金額 NT$", "損益 NT$", "淨 %", "備註"]],
+        hide_index=True, use_container_width=True)
 
 
 def _verdict():
@@ -438,11 +526,15 @@ def _check(day, off, lens_url):
 
 def render(off, lens_url):
     st.markdown(CSS, unsafe_allow_html=True)
-    st.markdown("## 當沖選股")
+    st.markdown('<div class="dt"><h1 class="ttl">當沖選股</h1></div>', unsafe_allow_html=True)
     if "aggr" not in st.session_state:
         st.session_state.aggr = st.query_params.get("mode") == "aggr"
-    aggr = st.toggle("🔥 高風險高報酬模式", key="aggr",
-                     help="追強勢突破：08:45 預選，09:05 起可買；漲 3% 以上創今日新高、量是平常 2 倍；不看大盤；目標 3 倍風險；每筆最多虧 NT$10,000")
+    tc1, tc2 = st.columns([3, 1], vertical_alignment="center")
+    with tc1:
+        aggr = st.toggle("🔥 高風險高報酬模式", key="aggr",
+                         help="追強勢突破：08:45 預選，09:05 起可買；漲 3% 以上創今日新高、量是平常 2 倍；不看大盤；目標 3 倍風險；每筆最多虧 NT$10,000")
+    with tc2:
+        sim_on = st.toggle("模擬紀錄", key="sim_on", help="每天收盤後自動模擬的交易紀錄，打開才載入")
     mode = "aggr" if aggr else "safe"
     if aggr:
         st.query_params["mode"] = "aggr"
@@ -451,10 +543,12 @@ def render(off, lens_url):
     bt = _verdict()
     if bt and (mode == "safe" or "aggr" in bt["rules"]):
         v = bt["rules"]["vwap" if mode == "safe" else "aggr"]
-        tail = "目前照做會賠錢，先別用真錢。" if v["net"] <= 0 else ""
-        st.markdown(f'<div class="dt"><div class="note">{MODES[mode]}模式回測 {bt["from"][5:].replace("-", "/")} 到 {bt["to"][5:].replace("-", "/")}：'
-                    f'{v["n"]} 筆建議，勝率 {v["win"]:.0f}%，扣成本後平均每筆 {v["net"]:+.2f}%。{tail}</div></div>',
+        tail = " · 目前會賠錢，先別用真錢" if v["net"] <= 0 else ""
+        st.markdown(f'<div class="dt"><div class="note">回測 {v["n"]} 筆，勝率 {v["win"]:.0f}%，扣成本平均每筆 {v["net"]:+.2f}%{tail}</div></div>',
                     unsafe_allow_html=True)
+    if sim_on:
+        with st.container(border=True):
+            _sim_panel(mode)
     now = datetime.now(dt.TST)
     day, phase = str(now.date()), _phase(now, mode)
     if not _open_today(day):

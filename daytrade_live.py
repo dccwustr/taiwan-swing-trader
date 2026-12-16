@@ -23,7 +23,8 @@ YTW = "https://tw.stock.yahoo.com/_td-stock/api/resource/"
 
 CAPITAL = 500_000
 RISK_PCT = 0.015            # 與「當沖機會」頁相同：每筆最多虧 NT$7,500
-FEE, TAX = 0.001425, 0.0015  # 手續費（未折扣，買賣各一次）、當沖證交稅
+FEE_DISCOUNT = 0.28          # Derek 2026-12-16：券商手續費 2.8 折 → 來回成本約 0.23%（毛利要超過 0.23% 才賺）
+FEE, TAX = 0.001425 * FEE_DISCOUNT, 0.0015  # 手續費（買賣各一次）、當沖證交稅
 MAX_PRICE = CAPITAL / 1000   # 零股不能當沖，至少要買得起一張
 TOP_N, MIN_VALUE = 40, 1e8
 RR, RVOL_MIN = 2.0, 1.0

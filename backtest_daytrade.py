@@ -16,7 +16,7 @@ import daytrade_live as dt
 POOL = 150
 
 
-def get(sym):
+def get(sym, include_today=False):
     for k in range(3):
         try:
             r = requests.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range=60d&interval=5m",
@@ -32,7 +32,7 @@ def get(sym):
     today = str(dt.datetime.now(dt.TST).date())
     for k, t in enumerate(x["timestamp"]):
         d = str(dt.datetime.fromtimestamp(t, dt.TST).date())
-        if d < today:
+        if d < today or include_today:
             days.setdefault(d, []).append(k)
     return {d: dt.to_5m([x["timestamp"][k] for k in ks], {f: [q[f][k] for k in ks] for f in q}, False)
             for d, ks in days.items()}
