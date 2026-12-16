@@ -464,7 +464,7 @@ def _sim_panel(mode):
     c1.metric("紀錄天數", f"{len(d)} 天")
     c2.metric("成交筆數", f"{len(got)} 筆")
     c3.metric("勝率", f"{win:.0f}%")
-    c4.metric("累計損益", f"NT${int(d['pnl'].sum()):+,}")
+    c4.metric("累計損益 NT\\$", f"{int(d['pnl'].sum()):+,}")
     st.caption(f"{MODES[mode]}模式。每天收盤後照頁面規則自動模擬，資本 NT\\$50 萬，同時持有不超過 NT\\$50 萬；"
                "已記錄的日子不會改寫。「當日」＝收盤後用頁面同一份資料算的，應與頁面一致；"
                "「回補」＝事後用歷史 5 分 K 補算，價格可能差一檔。")
