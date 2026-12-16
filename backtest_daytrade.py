@@ -58,6 +58,8 @@ def simulate(rule, D, days, mkts):
             lu, mk = limit_up(prev), mkts.get(d, {})
             if rule == "vwap":
                 i = dt.first_signal(b, base, prev, lu, mk, len(b["s"]) - 1)
+            elif rule == "aggr":
+                i = dt.first_signal_aggr(b, base, prev, lu, len(b["s"]) - 1)
             else:
                 i = None
                 oh = b["h"][b["s"] < 3].max() if (b["s"] < 3).any() else 1e9
@@ -71,11 +73,16 @@ def simulate(rule, D, days, mkts):
             if i is None:
                 continue
             e = dt.to_tick(b["o"][i + 1] + dt.tick(b["o"][i + 1]), up=True)
-            stop, target = dt.plan(e, b["l"][max(0, i - 2):i + 1].min())
+            if rule == "aggr":
+                stop, target = dt.plan_aggr(e, dt.vwap_of(b)[0][i], lu)
+                rp = dt.AGGR["risk_pct"]
+            else:
+                stop, target = dt.plan(e, b["l"][max(0, i - 2):i + 1].min())
+                rp = dt.RISK_PCT
             why, x, _ = dt.walk(b, i + 1, stop, target)
             if x is None:
                 x, why = b["c"][-1], "time"
-            rows.append((d, c, dt.net_pct(e, x), x / e - 1, why, dt.size(e, stop), e))
+            rows.append((d, c, dt.net_pct(e, x), x / e - 1, why, dt.size(e, stop, rp), e, int(b["s"][i])))
     return rows
 
 
@@ -111,7 +118,7 @@ def main():
     mkts = {b: dt.market_up_map(idx[b], idx[a]["c"][-1]) for a, b in zip(days, days[1:]) if len(idx[a]["s"])}
     random.seed(1)
     res = {"generated": str(dt.datetime.now(dt.TST).date()), "from": days[11], "to": days[-1], "stocks": len(D),
-           "rules": {r: summary(simulate(r, D, days, mkts)) for r in ("vwap", "breakout", "random")}}
+           "rules": {r: summary(simulate(r, D, days, mkts)) for r in ("vwap", "aggr", "breakout", "random")}}
     print(json.dumps(res, ensure_ascii=False, indent=1))
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "daytrade_backtest.json"), "w", encoding="utf-8") as f:
         json.dump(res, f, ensure_ascii=False, indent=1)

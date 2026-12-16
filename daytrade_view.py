@@ -52,6 +52,17 @@ CSS = """<style>
 
 NEED = {"strong": "漲幅超過 1%", "moved": "先拉離均價 1%", "rising": "均價往上", "volume": "量不低於平常",
         "touch": "拉回到均價", "turn": "收紅站回均價"}
+NEED_AGGR = {"strong": "漲幅超過 3%", "high": "突破今日高點", "above": "站在均價之上", "volume": "量是平常 2 倍", "turn": "收紅 K"}
+MODES = {"safe": "穩健", "aggr": "高風險高報酬"}
+
+
+def _win(mode):
+    """(第一根可看的 K 棒, 最後可進場的 K 棒)"""
+    return (dt.AGGR["first"], dt.AGGR["last"]) if mode == "aggr" else (dt.FIRST_SLOT, dt.LAST_SLOT)
+
+
+def _risk_nt(mode):
+    return dt.CAPITAL * (dt.AGGR["risk_pct"] if mode == "aggr" else dt.RISK_PCT)
 GRACE = 8   # 5 分 K 走完後等幾秒才判斷，讓最後幾筆成交進來
 PRE = 510   # 08:30
 HIST_VER = 2   # fetch_history 回傳欄位有變就加 1，否則更新後會讀到舊快取
@@ -170,8 +181,9 @@ def _lens_text(lens):
     return f"巴菲特體質：{b['score']}／{known} 項通過"
 
 
-def _card(r, q, best=False):
+def _card(r, q, best=False, mode="safe"):
     e, pc = r["ev"], _pct(q)
+    aggr = mode == "aggr"
     t, w = e["trade"], e.get("wait")
     p, act = t or w, ""
     if t and t["fresh"] and not t["lots"]:
@@ -187,12 +199,14 @@ def _card(r, q, best=False):
         tag, cls = "持有中", "hold"
         line = f"{hm(t['slot'])} 進場，扣成本後目前 <b class='{_col(dt.net_pct(t['entry'], q['price']))}'>{dt.net_pct(t['entry'], q['price']) * 100:+.2f}%</b>"
     else:
-        miss = [NEED[k] for k in NEED if not e["checks"][k]] + ([] if e["checks"]["market"] else ["大盤轉強"])
+        need = NEED_AGGR if aggr else NEED
+        miss = [need[k] for k in need if not e["checks"][k]] + ([] if e["checks"].get("market", True) else ["大盤轉強"])
         tag, cls = "還不能買", ""
-        act = f"等{'站回' if q['price'] < w['entry'] else '拉回到'} {fp(w['entry'])} 再買"
+        act = (f"等突破 {fp(w['entry'])} 再買" if aggr else
+               f"等{'站回' if q['price'] < w['entry'] else '拉回到'} {fp(w['entry'])} 再買")
         line = "還缺：" + "、".join(miss) if miss else "條件到齊，等這根 K 棒收完"
     lots, risk = p["lots"], -dt.net_pct(p["entry"], p["stop"]) * p["entry"] * p["lots"] * 1000
-    sz = f"{lots} 張，約 NT${p['entry'] * lots * 1000:,.0f}；停損約虧 NT${risk:,.0f}" if lots else "一張的風險就超過 NT$7,500，不做"
+    sz = f"{lots} 張，約 NT${p['entry'] * lots * 1000:,.0f}；停損約虧 NT${risk:,.0f}" if lots else f"一張的風險就超過 NT${_risk_nt(mode):,.0f}，不做"
     return (f'<div class="card{" best" if best else ""}{" on" if cls == "buy" else ""}"><div class="top"><span class="nm">{"首選　" if best else ""}{escape(r["name"])} '
             f'<span class="sub">{r["code"]}</span></span><span class="tag {cls}">{tag}</span></div>'
             f'<div class="px {_col(pc)}">{fp(q["price"])} <small>{pc:+.2f}%</small></div>'
@@ -221,7 +235,7 @@ def _steps(k):
         for i, (t, n) in enumerate((("08:30", "盤前預選"), ("09:00", "開盤更新"), ("09:15", "首選與買點")))) + "</div>"
 
 
-def _prep(uni, hist, Q, B, now, opened):
+def _prep(uni, hist, Q, B, now, opened, mode="safe"):
     """08:30 預選；09:00 後同一份名單補上開盤狀況，已經過門檻的排前面"""
     h = [f'<div class="dt">{_steps(1 if opened else 0)}']
     try:
@@ -230,10 +244,12 @@ def _prep(uni, hist, Q, B, now, opened):
         us = []
     usx = "".join(f'<span>{n} <span class="{_col(v)}">{v:+.2f}%</span></span>' for n, v, _ in us)
     usx = f'<span class="sub">美股 {us[0][2]} 收盤</span>{usx}' if us else '<span class="sub">美股資料抓不到</span>'
-    rows, iq = dt.premarket(uni["stocks"], hist), Q.get("TWII")
+    rows, iq = dt.premarket(uni["stocks"], hist, mode), Q.get("TWII")
+    up_need = 1 + (dt.AGGR["min_up"] if mode == "aggr" else 0.01)
+    first_buy = hm(_win(mode)[0] + 1)
     if not opened:
         h.append(f'<div class="bar"><b>今天先看這 10 檔</b><span>{now:%H:%M:%S}</span>{usx}</div>'
-                 '<div class="ln">先挑 2 到 3 檔放進券商自選。<b>還不要掛單</b>：開盤後漲過「門檻價」才合格，最快 09:20 才會出現買點。</div>'
+                 f'<div class="ln">先挑 2 到 3 檔放進券商自選。<b>還不要掛單</b>：開盤後漲過「門檻價」才合格，最快 {first_buy} 才會出現買點。</div>'
                  '<table><tr><th>股票</th><th>昨收</th><th>門檻價</th><th class="m0">平均一天振幅</th><th class="m0">月線</th><th>約可買</th><th class="m0">約需資金</th></tr>')
         for r in rows[:10]:
             h.append(f'<tr><td>{escape(r["name"])} <span class="sub">{r["code"]}</span>{" <span class=warn>今日除權息，門檻價開盤後更新</span>" if r.get("ex") else ""}</td><td>{fp(r["close"])}</td><td><b>{fp(r["go"])}</b></td>'
@@ -245,8 +261,8 @@ def _prep(uni, hist, Q, B, now, opened):
     for r in rows:
         q, b = Q.get(r["code"]), B.get(r["code"])
         if q and b and len(b["s"]):
-            go = dt.to_tick(q["prev"] * 1.01, up=True)
-            live.append({**r, "q": q, "open": b["o"][0], "go": go, "ok": q["price"] > q["prev"] * 1.01,
+            go = dt.to_tick(q["prev"] * up_need, up=True)
+            live.append({**r, "q": q, "open": b["o"][0], "go": go, "ok": q["price"] > q["prev"] * up_need,
                          "lock": q["price"] >= (q["limit_up"] or q["prev"] * 1.1) * dt.LOCK_BUFFER})
     live.sort(key=lambda r: (r["lock"], not r["ok"], -r["range"]))
     if not iq or not live:
@@ -257,7 +273,7 @@ def _prep(uni, hist, Q, B, now, opened):
     h.append(f'<div class="bar"><b class="{"up" if n and up else "warn"}">{f"{n} 檔已漲過門檻" if n else "還沒有股票漲過門檻"}</b>'
              f'<span>加權 {iq["price"]:,.0f} <span class="{_col(_pct(iq))}">{_pct(iq):+.2f}%</span></span><span>{now:%H:%M:%S}</span>'
              f'<span class="{"warn" if age > 30 else "sub"}">最新成交 {age:.0f} 秒前，{iq["src"]}</span></div>'
-             f'<div class="ln">{"" if up else "大盤目前下跌，下跌時不進場。"}<b>先不要買</b>：09:15 列出首選，最快 09:20 才會出現買點。</div>'
+             f'<div class="ln">{"" if up or mode == "aggr" else "大盤目前下跌，下跌時不進場。"}<b>先不要買</b>：{hm(_win(mode)[0])} 列出首選，最快 {first_buy} 才會出現買點。</div>'
              '<table><tr><th>股票</th><th class="m0">開盤</th><th>現價</th><th>漲跌</th><th>門檻價</th><th>狀況</th></tr>')
     for r in live[:10]:
         s = '<span class="sub">太接近漲停</span>' if r["lock"] else '<span class="up">已過門檻</span>' if r["ok"] else '<span class="sub">還沒過</span>'
@@ -267,7 +283,7 @@ def _prep(uni, hist, Q, B, now, opened):
     return "".join(h) + "</table></div>"
 
 
-def _live(uni, hist, lenses, phase):
+def _live(uni, hist, lenses, phase, mode="safe"):
     S, codes = _state(), [s["code"] for s in uni["stocks"]]
     now = datetime.now(dt.TST)
     if _phase(now) != phase:
@@ -276,7 +292,7 @@ def _live(uni, hist, lenses, phase):
         S.update(q={}, bars={}, q_next=0.0, b_next=0.0, b_at=0.0, fail=0, b_fail=0, day=str(now.date()))
     mins = now.hour * 60 + now.minute
     if mins < 540:
-        st.markdown(_prep(uni, hist, {}, {}, now, False), unsafe_allow_html=True)
+        st.markdown(_prep(uni, hist, {}, {}, now, False, mode), unsafe_allow_html=True)
         return
     in_hours = now.weekday() < 5 and 540 <= mins < 815
     if in_hours or not S["q"]:
@@ -285,8 +301,9 @@ def _live(uni, hist, lenses, phase):
     asof = datetime.fromtimestamp(max(S["b_at"] - GRACE, 0), dt.TST)
     Q, B, cur = S["q"], S["bars"], dt.slot_now(asof) if mins < 815 else 99
     iq, ib = Q.get("TWII"), B.get("TWII")
-    if mins < 555 and (iq or mins < 542):   # 開盤頭兩分鐘還沒有成交是正常的
-        st.markdown(_prep(uni, hist, Q, B, now, True), unsafe_allow_html=True)
+    first, last = _win(mode)
+    if mins < 540 + first * 5 and (iq or mins < 542):   # 開盤頭兩分鐘還沒有成交是正常的
+        st.markdown(_prep(uni, hist, Q, B, now, True, mode), unsafe_allow_html=True)
         return
     if not iq:
         st.error("即時報價連不上（Yahoo 與證交所都失敗），正在重試。這段時間不要依畫面操作。")
@@ -301,14 +318,14 @@ def _live(uni, hist, lenses, phase):
     done = [int(s) for s in ib["s"] if s < cur]
     up = bool(done) and mkt[done[-1]]
 
-    pre = {r["code"] for r in dt.premarket(uni["stocks"], hist)[:10]}
+    pre = {r["code"] for r in dt.premarket(uni["stocks"], hist, mode)[:10]}
     rows = []
     for s in uni["stocks"]:
         c = s["code"]
         q, b = Q.get(c), B.get(c)
         if not q or not b:
             continue
-        ev = dt.evaluate(b, hist.get(c), q["prev"], q["limit_up"] or q["prev"] * 1.1, mkt, cur)
+        ev = dt.evaluate(b, hist.get(c), q["prev"], q["limit_up"] or q["prev"] * 1.1, mkt, cur, mode)
         if ev:
             rows.append({"code": c, "name": s["name"], "q": q, "ev": ev, "lens": lenses.get(c + ".TW"), "pre": c in pre})
 
@@ -316,17 +333,18 @@ def _live(uni, hist, lenses, phase):
     act = [r for r in act if r["ev"]["trade"]["lots"]]
     act.sort(key=lambda r: (not r["ev"]["trade"]["fresh"], -r["ev"]["trade"]["slot"]))
     closed = [r for r in rows if r["ev"]["trade"] and r["ev"]["trade"]["result"] != "open"]
-    can_enter = dt.FIRST_SLOT < cur <= dt.LAST_SLOT + 1
-    can_look = dt.FIRST_SLOT <= cur <= dt.LAST_SLOT + 1   # 09:15 就列候選；第一根 K 棒 09:20 走完才會有買點
+    can_enter = first < cur <= last + 1
+    can_look = first <= cur <= last + 1   # 09:15 就列候選；第一根 K 棒 09:20 走完才會有買點
     wait = [r for r in rows if not r["ev"]["trade"] and r["ev"].get("wait")]
     wait.sort(key=lambda r: (not r["ev"]["checks"]["strong"], -sum(r["ev"]["checks"].values()), abs(r["q"]["price"] / r["ev"]["vwap"] - 1)))
 
     ages = [time.time() - r["q"]["at"] for r in rows if r["q"]["at"]]
     age = min(ages) if ages else None
     bar_old = time.time() - S["b_at"] > 60
-    light = ('<b class="up">大盤轉強，可以找買點</b>' if up else f'<b class="warn">{"大盤在漲但低於今日均線，先等" if iq["price"] > iq["prev"] else "大盤下跌，先不進場"}</b>')
+    light = ('<b class="up">大盤轉強，可以找買點</b>' if up else
+             f'<b class="warn">高風險模式不看大盤（加權{"上漲" if iq["price"] > iq["prev"] else "下跌"}中），只看個股突破</b>' if mode == "aggr" else f'<b class="warn">{"大盤在漲但低於今日均線，先等" if iq["price"] > iq["prev"] else "大盤下跌，先不進場"}</b>')
     if not can_enter:
-        light = f'<b class="warn">{"候選已列出，最快 09:20 出現買點" if cur <= dt.FIRST_SLOT else "已過 11:05，今天不再進場"}</b>'
+        light = f'<b class="warn">{f"候選已列出，最快 {hm(first + 1)} 出現買點" if cur <= first else f"已過 {hm(last + 1)}，今天不再進場"}</b>'
     fresh = f"最新成交 {age:.0f} 秒前" if in_hours and age is not None else "收盤資料"
     src = rows[0]["q"]["src"] if rows else ""
     h = [f'<div class="dt">{_steps(2) if mins < 815 else ""}<div class="bar">{light}<span>加權 {iq["price"]:,.0f} '
@@ -337,8 +355,8 @@ def _live(uni, hist, lenses, phase):
 
     show = (act + ([r for r in wait if r["ev"]["wait"]["lots"]] if can_look else []))[:5 if len(act) > 3 else 3]
     if show:
-        h.append('<div class="grid">' + "".join(_card(r, r["q"], k == 0) for k, r in enumerate(show)) + "</div>")
-    elif cur > dt.LAST_SLOT + 1 and not closed:
+        h.append('<div class="grid">' + "".join(_card(r, r["q"], k == 0, mode) for k, r in enumerate(show)) + "</div>")
+    elif cur > last + 1 and not closed:
         h.append('<div class="bar">今天沒有股票符合全部條件，所以沒有推薦。下個交易日 08:30 公布新的預選。</div>')
     if closed:
         pn = [dt.net_pct(r["ev"]["trade"]["entry"], r["ev"]["trade"]["exit"]) * 100 for r in closed]
@@ -361,7 +379,7 @@ def _live(uni, hist, lenses, phase):
             rv = "—" if e["rvol"] is None else f'{e["rvol"]:.1f}'
             h.append(f'<tr class="{"old" if old else ""}"><td>{escape(r["name"])} <span class="sub">{r["code"]}</span></td>'
                      f'<td>{fp(q["price"])}</td><td class="{_col(_pct(q))}">{_pct(q):+.2f}%</td><td>{e["vwap"]:,.2f}</td>'
-                     f'<td class="m0">{rv}</td><td class="m0">{sum(e["checks"].values())}／7</td></tr>')
+                     f'<td class="m0">{rv}</td><td class="m0">{sum(e["checks"].values())}／{len(e["checks"])}</td></tr>')
         h.append('</table>')
     st.markdown("".join(h) + "</div>", unsafe_allow_html=True)
 
@@ -403,11 +421,20 @@ def _check(day, off, lens_url):
 def render(off, lens_url):
     st.markdown(CSS, unsafe_allow_html=True)
     st.markdown("## 當沖選股")
+    if "aggr" not in st.session_state:
+        st.session_state.aggr = st.query_params.get("mode") == "aggr"
+    aggr = st.toggle("🔥 高風險高報酬模式", key="aggr",
+                     help="追強勢突破：漲 3% 以上創今日新高、量是平常 2 倍；不看大盤；目標 3 倍風險；每筆最多虧 NT$10,000")
+    mode = "aggr" if aggr else "safe"
+    if aggr:
+        st.query_params["mode"] = "aggr"
+    elif "mode" in st.query_params:
+        del st.query_params["mode"]
     bt = _verdict()
-    if bt:
-        v = bt["rules"]["vwap"]
+    if bt and (mode == "safe" or "aggr" in bt["rules"]):
+        v = bt["rules"]["vwap" if mode == "safe" else "aggr"]
         tail = "目前照做會賠錢，先別用真錢。" if v["net"] <= 0 else ""
-        st.markdown(f'<div class="dt"><div class="note">回測 {bt["from"][5:].replace("-", "/")} 到 {bt["to"][5:].replace("-", "/")}：'
+        st.markdown(f'<div class="dt"><div class="note">{MODES[mode]}模式回測 {bt["from"][5:].replace("-", "/")} 到 {bt["to"][5:].replace("-", "/")}：'
                     f'{v["n"]} 筆建議，勝率 {v["win"]:.0f}%，扣成本後平均每筆 {v["net"]:+.2f}%。{tail}</div></div>',
                     unsafe_allow_html=True)
     now = datetime.now(dt.TST)
@@ -433,7 +460,7 @@ def render(off, lens_url):
     except Exception:
         lenses = {}
 
-    st.fragment(run_every=1)(_live)(uni, hist, lenses, phase)
+    st.fragment(run_every=1)(_live)(uni, hist, lenses, phase, mode)
 
     with st.expander("規則與大師想法"):
         st.markdown(f"""
@@ -444,6 +471,8 @@ def render(off, lens_url):
 **賣**：先碰到哪個就出：停損（近三根低點下一檔，0.8% 到 2.5%）、賣點（風險的 2 倍）、或 13:20 全部出清。
 
 **張數**：一筆最多虧 NT\\$7,500，含手續費與當沖稅。資本以 NT\\$50 萬計。
+
+**🔥 高風險高報酬模式**（開關在標題下方）：不看大盤；個股漲超過 3%、5 分 K 收紅突破今日高點、站在均價上、量是平常 2 倍以上就買。09:10 開始看，最快 09:15 出現買點，11:35 後不進場。停損在均價下一檔（1.5% 到 4%），賣點是風險的 3 倍（最多到漲停價），13:20 出清。一筆最多虧 NT\\$10,000（資本的 2%，上限）。勝率低、單筆輸贏大。
 
 | 大師 | 用在哪裡 |
 |---|---|
