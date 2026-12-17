@@ -35,6 +35,11 @@ TRADE_COLS = ["date", "mode", "code", "name", "buy_time", "buy", "stop", "target
               "result", "lots", "cost", "pnl", "pnl_pct", "note", "source"]
 DAY_COLS = ["date", "mode", "signals", "trades", "wins", "pnl", "cum_pnl"]
 RESULT = {"target": "到賣點", "stop": "停損", "time": "13:20 出清"}
+# 開盤價買（Derek 2026-12-17，只記模擬、不上選股頁）：開盤價比昨收高 ≥3%、離漲停 1.5% 以上，
+# 09:00 用開盤價買（假設全部成交）；停損 / 目標照高風險規則（停損以開盤價計 1.5%，目標 3 倍風險、漲停封頂），13:20 出清。
+# 單檔最多用資本 30%（CLAUDE.md 規則 3），依名單順序（成交金額大的先）分配資金。
+OPEN_GAP, OPEN_CAP = 0.03, 0.30
+RUN_MODES = ("safe", "aggr", "open")   # open: Derek 2026-12-17 mockup OK
 
 
 def hm(slot):
@@ -146,6 +151,8 @@ def signals_for_day(mode, d, D, days, mkts, idx, live=False):
         B, Q = dt.fetch_today_bars(cand), dt.fetch_quotes(cand)
         mkts = {**mkts, d: dt.market_up_map(B["TWII"], Q["TWII"]["prev"])}
     cand = cand[:dt.TOP_N]
+    if mode == "open":
+        return open_signals(cand, D, d, p, B if live else None, Q if live else None)
     out = []
     for c in cand:
         if live:
@@ -180,15 +187,45 @@ def signals_for_day(mode, d, D, days, mkts, idx, live=False):
     return sorted(out, key=lambda r: (r["buy_slot"], r["code"]))
 
 
+def open_signals(cand, D, d, p, B=None, Q=None):
+    """開盤價買：名單順序不重排，book() 依序分配資金"""
+    out = []
+    for c in cand:
+        if B is not None:
+            b, q = B.get(c), Q.get(c)
+            if not q:
+                continue
+            prev, lu = q["prev"], q["limit_up"] or bt.limit_up(q["prev"])
+        else:
+            b, prev = D[c][d], D[c][p]["c"][-1]
+            lu = bt.limit_up(prev)
+        if b is None or len(b["s"]) < 30 or int(b["s"][0]) != 0:
+            continue
+        o = float(b["o"][0])
+        if o < prev * (1 + OPEN_GAP) or o >= lu * dt.LOCK_BUFFER:
+            continue
+        e = dt.to_tick(o, up=True)
+        stop, target = dt.plan_aggr(e, e, lu)
+        why, x, k = dt.walk(b, 0, stop, target)
+        if x is None:
+            why, x, k = "time", b["c"][-1], len(b["s"]) - 1
+        lots = min(dt.size(e, stop, dt.AGGR["risk_pct"]), int(dt.CAPITAL * OPEN_CAP / e // 1000))
+        out.append({"code": c, "buy_slot": 0, "sell_slot": int(b["s"][k]), "buy": e, "stop": stop,
+                    "target": target, "sell": float(x), "result": why, "lots": lots,
+                    "why0": "一張超過資本 30%" if e * 1000 > dt.CAPITAL * OPEN_CAP else ""})
+    return out
+
+
 def book(mode, d, sigs, names, source):
     """依時間順序成交；同時持有的資金合計不超過 CAPITAL"""
     trades, open_pos = [], []
     for s in sigs:
-        open_pos = [(end, amt) for end, amt in open_pos if end > s["buy_slot"]]
+        # 開盤價買是 09:00 同時下單，同一根 K 棒賣掉的錢不能拿來買別檔
+        open_pos = [(end, amt) for end, amt in open_pos if end > s["buy_slot"] or (mode == "open" and end == s["buy_slot"])]
         cost = s["buy"] * s["lots"] * 1000
         note = ""
         if not s["lots"]:
-            note = "風險太大，不做"
+            note = s.get("why0") or "風險太大，不做"
         elif sum(a for _, a in open_pos) + cost > dt.CAPITAL:
             note = "資金不足"
         filled = not note
@@ -209,6 +246,8 @@ def main():
     ap.add_argument("--no-push", action="store_true")
     ap.add_argument("--since", default=FIRST_DAY)
     ap.add_argument("--pin", action="store_true", help="早上存下今天的名單")
+    ap.add_argument("--modes", default=",".join(RUN_MODES), help="例如 safe,aggr,open")
+    ap.add_argument("--out", help="寫到別的資料夾（mockup 用，不推送）")
     a = ap.parse_args()
     if not dt.is_trading_day(dt.datetime.now(dt.TST).date()) and (a.pin or dt.datetime.now(dt.TST).hour < 18):
         print("休市"); return
@@ -216,8 +255,13 @@ def main():
         return pin_universe()
     today = str(dt.datetime.now(dt.TST).date())
     now = dt.datetime.now(dt.TST)
-    ensure_pub()
-    tp, dp = os.path.join(PUB, "sim", "trades.csv"), os.path.join(PUB, "sim", "days.csv")
+    if a.out:
+        a.no_push = True
+        os.makedirs(a.out, exist_ok=True)
+        tp, dp = os.path.join(a.out, "trades.csv"), os.path.join(a.out, "days.csv")
+    else:
+        ensure_pub()
+        tp, dp = os.path.join(PUB, "sim", "trades.csv"), os.path.join(PUB, "sim", "days.csv")
     T, S = read(tp), read(dp)
     done = {(r["date"], r["mode"]) for r in S}
 
@@ -229,7 +273,7 @@ def main():
     todo = [x for x in days[10:] if x >= a.since]
     added = 0
     for d in todo:
-        for mode in ("safe", "aggr"):
+        for mode in a.modes.split(","):
             if (d, mode) in done:
                 continue
             live = d == today

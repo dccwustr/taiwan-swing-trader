@@ -59,7 +59,7 @@ CSS = """<style>
 NEED = {"strong": "漲幅超過 1%", "moved": "先拉離均價 1%", "rising": "均價往上", "volume": "量不低於平常",
         "touch": "拉回到均價", "turn": "收紅站回均價"}
 NEED_AGGR = {"strong": "漲幅超過 3%", "high": "突破今日高點", "above": "站在均價之上", "volume": "量是平常 2 倍", "turn": "收紅 K"}
-MODES = {"safe": "穩健", "aggr": "高風險高報酬"}
+MODES = {"safe": "穩健", "aggr": "高風險高報酬", "open": "開盤價買"}
 
 
 def _win(mode):
@@ -457,6 +457,9 @@ def _sim_panel(mode):
     except Exception as e:
         st.warning(f"模擬紀錄抓不到：{e}")
         return
+    if mode == "aggr" and st.radio("紀錄", ["🔥 突破才買", "開盤價買（只模擬）"], horizontal=True,
+                                   label_visibility="collapsed", key="sim_kind") != "🔥 突破才買":
+        mode = "open"
     d = days[days["mode"] == mode].sort_values("date", ascending=False)
     t = trades[trades["mode"] == mode]
     if d.empty:
@@ -469,7 +472,11 @@ def _sim_panel(mode):
         f'<div><span>{k}</span><b class="{c}">{v}</b></div>' for k, v, c in (
             ("紀錄天數", f"{len(d)} 天", ""), ("成交筆數", f"{len(got)} 筆", ""), ("勝率", f"{win:.0f}%", ""),
             ("累計損益 NT$", f"{tot:+,}", _col(tot)))) + "</div></div>", unsafe_allow_html=True)
-    st.caption(f"{MODES[mode]}模式。每天收盤後照頁面規則自動模擬，資本 NT\\$50 萬，同時持有不超過 NT\\$50 萬；"
+    if mode == "open":
+        st.caption("開盤價買：開盤比昨收高 3% 以上、離漲停 1.5% 以上，就用 09:00 開盤價買（假設全部買到，實際開盤搶單可能買不到或買得更貴）；"
+                   "停損開盤價下 1.5%、賣點 3 倍風險（漲停封頂）、13:20 出清。每檔最多用資本 30%，成交金額大的先分配。"
+                   "這個方式不會出現在選股頁，只記在這裡。")
+    st.caption(f"{'' if mode == 'open' else MODES[mode] + '模式。'}每天收盤後{'' if mode == 'open' else '照頁面規則'}自動模擬，資本 NT\\$50 萬，同時持有不超過 NT\\$50 萬；"
                "已記錄的日子不會改寫。「當日」＝收盤後用頁面同一份資料算的，應與頁面一致；"
                "「回補」＝事後用歷史 5 分 K 補算，價格可能差一檔。")
     nt = lambda v: f"{int(v):+,}"
