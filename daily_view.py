@@ -1,0 +1,232 @@
+# -*- coding: utf-8 -*-
+"""選股建議頁：兩個按鈕（高風險高報酬／穩健股）。名單由 Mac 每天早上算好推到 daytrade-sim 分支，這裡只顯示與對照現價。"""
+import json
+import os
+import time
+from datetime import datetime, timedelta
+from html import escape
+
+import requests
+import streamlit as st
+
+import daytrade_live as dt
+from daytrade_view import CSS, SIM_URL, _col, _sim, _sim_panel, fp
+
+MODES = {"high": "高風險高報酬", "safe": "穩健股"}
+DAYS = {"high": 60, "safe": 10}
+TEST = {"high": ("類似選法過去測試 440 筆：贏 33%，贏時平均 +22%，輸時平均 −11%，合計每筆 −0.2%，輸給 0050。", "這個選股法沒有證明有效，只用虧得起的錢。"),
+        "safe": ("類似選法過去測試 1,615 筆：贏 56%，合計每筆 +0.3%，但大盤偏弱時每筆 −0.2%，也輸給 0050。", "波動比較小，不代表保證賺錢。")}
+EXTRA = """<style>.dt .three b{white-space:nowrap}.dt .g{color:#b6c1d1}.dt .card.off{opacity:.55}
+.dt .ln+.ln{margin-top:3px}@media(max-width:640px){.dt .three b{font-size:18px}.dt .three div+div{padding-left:10px}}</style>"""
+
+
+@st.cache_data(ttl=45, show_spinner=False)
+def _list():
+    local = os.environ.get("DAYTRADE_SIM_DIR")   # 本機預覽用
+    if local:
+        with open(os.path.join(local, "list.json"), encoding="utf-8") as f:
+            return json.load(f)
+    r = requests.get(SIM_URL + "list.json", timeout=10)
+    r.raise_for_status()
+    return json.loads(r.content.decode("utf-8"))
+
+
+@st.cache_data(ttl=12 * 3600, show_spinner=False)
+def _next_open(day):
+    d = datetime.strptime(day, "%Y-%m-%d").date()
+    for _ in range(15):
+        if dt.is_trading_day(d):
+            return str(d)
+        d += timedelta(days=1)
+    return day
+
+
+@st.cache_data(ttl=4, show_spinner=False)
+def _quotes(codes, slot):
+    try:
+        return dt.fetch_quotes(list(codes))
+    except Exception:
+        try:
+            return dt.fetch_quotes_mis(list(codes))
+        except Exception:
+            return {}
+
+
+@st.cache_data(ttl=10, show_spinner=False)
+def _trial(codes, slot):
+    """開盤前的試撮價"""
+    try:
+        r = requests.get("https://mis.twse.com.tw/stock/api/getStockInfo.jsp", headers=dt.UA, timeout=6,
+                         params={"ex_ch": "|".join(f"tse_{c}.tw" for c in codes), "json": 1, "delay": 0, "_": int(time.time() * 1000)})
+        today = datetime.now(dt.TST).strftime("%Y%m%d")
+        return {x["c"]: float(x["pz"]) for x in r.json()["msgArray"] if x.get("d") == today and x.get("pz") not in (None, "", "-")}
+    except Exception:
+        return {}
+
+
+def _act(rule, p, live, px, mins):
+    """一句話：現在該做什麼 → (文字, 樣式)"""
+    plan = f"開盤買，超過 {fp(p['buy'])} 就不買" if rule == "high" else f"限價 {fp(p['buy'])} 買，沒買到就取消"
+    if p["status"] == "cancel":
+        return p["note"], "hold"
+    if not live or not px:
+        return plan, ""
+    if px <= p["stop"]:
+        return "已跌到停損價以下，今天不要買", "hold"
+    if mins < 540:
+        if rule == "high" and px > p["buy"]:
+            return f"試撮 {fp(px)}，太貴，先不要買", "hold"
+        return plan, ""
+    if mins >= 805:
+        return "今天的買進時間過了", "hold"
+    if rule == "high":
+        if px > p["buy"]:
+            return f"超過 {fp(p['buy'])}，太貴，不要追", "hold"
+        return (f"現在可買，最高 {fp(p['buy'])}", "buy") if mins < 570 else ("已過開盤半小時，今天不再買", "hold")
+    return (f"到買價了，限價 {fp(p['buy'])} 買", "buy") if px <= p["buy"] else (f"限價 {fp(p['buy'])} 掛著等", "")
+
+
+def _size(n):
+    n = int(n)
+    return " ".join(x for x in (f"{n // 1000} 張" if n >= 1000 else "", f"{n % 1000} 股" if n % 1000 else "") if x)
+
+
+def _card(rule, p, live, px, prev, mins, day):
+    act, cls = _act(rule, p, live, px, mins)
+    pc = (px / prev - 1) * 100 if px and prev else None
+    top = (f'<span class="px {_col(pc)}">{fp(px)} <small>{"試撮 " if mins < 540 else ""}{pc:+.2f}%</small></span>' if live and pc is not None
+           else f'<span class="px">{fp(p["close"])} <small class="sub">{day} 收盤</small></span>')
+    if rule == "high":
+        tr = p["trail"]
+        bx = (("最高買價", fp(p["buy"]), ""), ("停損", fp(p["stop"]), "dn"), ("從最高收盤回跌", f"{tr:,.0f} 元就賣" if tr >= 20 else f"{tr:,.1f} 元就賣", "up"))
+        money = f"停損約虧 NT${p['loss']:,}"
+    else:
+        bx = (("買", fp(p["buy"]), ""), ("停損", fp(p["stop"]), "dn"), ("賣", fp(p["target"]), "up"))
+        money = f"到賣點約賺 NT${p['gain']:,} · 停損約虧 NT${p['loss']:,}"
+    cells = "".join(f'<div><span>{a}</span><b class="{k}">{v}</b></div>' for a, v, k in bx)
+    ln = ""
+    if p["held"]:
+        ln += '<div class="ln warn">之前已經建議過，有買的不用再買。</div>'
+    if p["good"]:
+        ln += f'<div class="ln">{escape("；".join(p["good"]))}</div>'
+    if p["bad"]:
+        ln += f'<div class="ln"><span class="warn">注意：</span>{escape("；".join(p["bad"]))}</div>'
+    if p["news"]:
+        t, src, title = p["news"][0]
+        ln += f'<div class="ln sub">新聞 {t[:5].replace("-", "/")}：{escape(title[:45])}（{escape(src)}）</div>'
+    return (f'<div class="card{" on" if cls == "buy" else " off" if p["status"] == "cancel" else ""}"><div class="top"><span class="nm">{escape(p["name"])} <span class="sub">{p["code"]}</span></span>{top}</div>'
+            f'<div class="act {cls}">{escape(act)}</div><div class="three">{cells}</div>{ln}'
+            f'<div class="ln sub">{_size(p["shares"])} · 約 NT${p["amount"]:,} · {money} · 最久抱 {DAYS[rule]} 個交易日</div></div>')
+
+
+def _records():
+    try:
+        R = _sim("list_records.csv")
+        return R if len(R) else None
+    except Exception:
+        return None
+
+
+def _open_table(R, rule, Q):
+    O = R[(R["rule"] == rule) & (R["status"] == "open")]
+    if O.empty:
+        return ""
+    h = ['<h3>之前建議、還沒賣的</h3><table><tr><th>股票</th><th class="m0">買進日</th><th>買</th><th>現價</th><th>跌到就賣</th>'
+         f'<th>{"漲到就賣" if rule == "safe" else "損益"}</th></tr>']
+    for _, r in O.iterrows():
+        px = (Q.get(r["code"]) or {}).get("price") or r["last"]
+        g = dt_net(r["entry"], px)
+        last = f'<td class="up">{fp(r["target"])}</td>' if rule == "safe" else f'<td class="{_col(g)}">{g:+.1f}%</td>'
+        h.append(f'<tr><td>{escape(r["name"])} <span class="sub">{r["code"]}</span></td><td class="m0">{r["entry_date"][5:].replace("-", "/")}</td>'
+                 f'<td>{fp(r["entry"])}</td><td>{fp(px)}</td><td class="dn">{fp(dt.to_tick(r["now_stop"]))}</td>{last}</tr>')
+    return "".join(h) + "</table>"
+
+
+def dt_net(e, x):
+    return ((x * (1 - .0034) - e * 1.0004) / e) * 100
+
+
+def _body(rule):
+    now = datetime.now(dt.TST)
+    today, mins = str(now.date()), now.hour * 60 + now.minute
+    try:
+        J = _list()
+    except Exception:
+        st.error("今天的名單抓不到，請稍後重新整理。")
+        return
+    M, P = J["market"], J["lists"][rule]
+    want = _next_open(today if mins < 815 else str(now.date() + timedelta(days=1)))
+    current, live = J["date"] >= want, J["date"] == today and 510 <= mins < 815
+    R = _records()
+    held = list(R[(R["rule"] == rule) & (R["status"] == "open")]["code"]) if R is not None else []
+    codes = tuple(sorted({p["code"] for L in J["lists"].values() for p in L} | set(held)))
+    Q = _quotes(codes, int(time.time() // 5)) if 540 <= mins < 815 and now.weekday() < 5 and codes else {}
+    tr = _trial(codes, int(time.time() // 10)) if live and mins < 540 and codes else {}
+    d0, dd = datetime.strptime(J["date"], "%Y-%m-%d"), J["data_date"][5:].replace("-", "/")
+    ready = {"prelim": "初步名單，08:50 前會再確認一次", "final": "已確認"}[J["stage"]]
+    h = [f'<div class="dt"><div class="sub" style="margin-bottom:14px">{d0.month}/{d0.day}（{"一二三四五六日"[d0.weekday()]}）用 · 資料到 {dd} 收盤 · {ready} · 抱幾天到幾週，不是當沖</div>']
+    if not current:
+        msg = (f"今天（{now.month}/{now.day}）的名單還沒好" if want == today else "下個交易日的名單早上 08:30 左右更新")
+        h.append(f'<div class="bar"><b class="warn">{msg}</b><span>下面是 {d0.month}/{d0.day} 的舊名單，不要照著買</span></div>')
+    us = "".join(f'<span>{n} <span class="{_col(v)}">{v:+.1f}%</span></span>' for n, v, _ in M["us"][:3])
+    night = f'<span>台指夜盤 <span class="{_col(M["night"])}">{M["night"]:+.1f}%</span></span>' if M.get("night") is not None else ""
+    h.append(f'<div class="bar"><b class="{"warn" if M["weak"] else ""}">{"大盤偏弱：股數已減半" if M["weak"] else "大盤正常"}</b>'
+             f'<span>加權 {M["taiex"]:,}，{"低於" if M["weak"] else "高於"} 60 日均線 {M["ma60"]:,}</span>{us}{night}</div>')
+    if M["tip"] and current:
+        h.append(f'<div class="ln" style="margin:-6px 0 16px">{escape(M["tip"])}</div>')
+    for p in P:
+        q = Q.get(p["code"]) or {}
+        px = q.get("price") if mins >= 540 else tr.get(p["code"]) or p.get("pre")
+        h.append(_card(rule, p, live, px, q.get("prev") or p["close"], mins, dd))
+    if not P:
+        h.append('<div class="bar"><b>今天沒有合格的股票，不用買</b></div>')
+    if R is not None:
+        h.append(_open_table(R, rule, Q))
+    a, b = TEST[rule]
+    h.append(f'<div class="ln">{a}</div><div class="ln sub">{b}</div></div>')
+    st.markdown("".join(h), unsafe_allow_html=True)
+
+
+def _panel(rule):
+    R = _records()
+    D = R[(R["rule"] == rule) & (R["status"].isin(["closed", "open"]))] if R is not None else []
+    if not len(D):
+        st.info("還沒有紀錄。買進後的下一個交易日早上開始記。")
+    else:
+        C = D[D["status"] == "closed"]
+        tot = int(D["pnl"].sum())
+        win = f"{(C['pnl'] > 0).mean() * 100:.0f}%" if len(C) else "—"
+        st.markdown('<div class="dt"><div class="kpi">' + "".join(f'<div><span>{k}</span><b class="{c}">{v}</b></div>' for k, v, c in (
+            ("已賣出", f"{len(C)} 筆", ""), ("勝率", win, ""), ("還沒賣", f"{len(D) - len(C)} 筆", ""), ("累計損益 NT$", f"{tot:+,}", _col(tot)))) + "</div></div>", unsafe_allow_html=True)
+        st.dataframe([{"股票": f'{r["name"]} {r["code"]}', "買進日": r["entry_date"], "買": r["entry"], "股數": int(r["shares"]),
+                       "賣出日": r["exit_date"] if r["status"] == "closed" else "還沒賣", "賣": r["exit"], "原因": r["how"] if r["status"] == "closed" else "",
+                       "損益 NT$": f'{int(r["pnl"]):+,}', "淨 %": r["pct"]} for _, r in D.sort_values("entry_date", ascending=False).iterrows()], hide_index=True, use_container_width=True)
+    st.caption("每天早上用前一個交易日的收盤資料更新，照頁面上的價格與股數自動算，含手續費（2.8 折）與證交稅。虧的也會記，不會刪。")
+    with st.expander("舊的當沖模擬紀錄"):
+        _sim_panel("safe")
+
+
+def render():
+    st.markdown(CSS + EXTRA, unsafe_allow_html=True)
+    st.markdown('<div class="dt"><h1 class="ttl">選股建議</h1></div>', unsafe_allow_html=True)
+    rule = st.segmented_control("選法", list(MODES), format_func=MODES.get, default="high", key="rule", label_visibility="collapsed") or "high"
+    st.fragment(run_every=5)(_body)(rule)
+    if st.toggle("買賣紀錄", key="rec_on"):
+        with st.container(border=True):
+            _panel(rule)
+    with st.expander("名單怎麼選的"):
+        st.markdown("""
+**每天早上 08:30 左右**：初步名單。**08:50 前**：再查一次處置股和公司公告，有問題就取消。
+
+**先挑**：上市成交金額前 100 名，股價站上 60 日均線，而且 20 日均線也在 60 日均線上面。
+
+**再避開**：處置股、變更交易、重大風險公告、要辦現金增資、近四季虧損、5 天內開股東會、快要除權息。穩健股還會避開注意股、營收衰退和新聞偏空的。
+
+**高風險高報酬**：漲勢最強的前 3 檔。**穩健股**：波動最小的前 3 檔。同產業只留一檔。
+
+**美股和夜盤**：用來估今天開高或開低。美股的影響大多在開盤那一刻就反映完了，所以不用來選股。
+
+**股數**：停損時最多虧 NT\\$10,000，大盤偏弱時減半。每檔最多 NT\\$150,000。不滿一張要用「盤中零股」下單。
+
+新聞、股東會和公告能不能提高勝率，還沒有歷史資料可以證明，要看之後的買賣紀錄。
+""")
