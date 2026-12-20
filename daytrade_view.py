@@ -59,7 +59,7 @@ CSS = """<style>
 NEED = {"strong": "漲幅超過 1%", "moved": "先拉離均價 1%", "rising": "均價往上", "volume": "量不低於平常",
         "touch": "拉回到均價", "turn": "收紅站回均價"}
 NEED_AGGR = {"strong": "漲幅超過 3%", "high": "突破今日高點", "above": "站在均價之上", "volume": "量是平常 2 倍", "turn": "收紅 K"}
-MODES = {"safe": "穩健", "aggr": "高風險高報酬", "open": "開盤價買"}
+MODES = {"safe": "穩健", "aggr": "高風險高報酬", "open": "開盤價買", "fade": "開高走弱先賣"}
 
 
 def _win(mode):
@@ -457,9 +457,8 @@ def _sim_panel(mode):
     except Exception as e:
         st.warning(f"模擬紀錄抓不到：{e}")
         return
-    if mode == "aggr" and st.radio("紀錄", ["🔥 突破才買", "開盤價買（只模擬）"], horizontal=True,
-                                   label_visibility="collapsed", key="sim_kind") != "🔥 突破才買":
-        mode = "open"
+    kinds = {"穩健": "safe", "開高走弱先賣（只模擬）": "fade"}   # 🔥 突破才買、開盤價買：2026-12-19 Derek 決定停用
+    mode = kinds[st.radio("紀錄", list(kinds), horizontal=True, label_visibility="collapsed", key="sim_kind")]
     d = days[days["mode"] == mode].sort_values("date", ascending=False)
     t = trades[trades["mode"] == mode]
     if d.empty:
@@ -476,7 +475,12 @@ def _sim_panel(mode):
         st.caption("開盤價買：開盤比昨收高 3% 以上、離漲停 1.5% 以上，就用 09:00 開盤價買（假設全部買到，實際開盤搶單可能買不到或買得更貴）；"
                    "停損開盤價下 1.5%、賣點 3 倍風險（漲停封頂）、13:20 出清。每檔最多用資本 30%，成交金額大的先分配。"
                    "這個方式不會出現在選股頁，只記在這裡。")
-    st.caption(f"{'' if mode == 'open' else MODES[mode] + '模式。'}每天收盤後{'' if mode == 'open' else '照頁面規則'}自動模擬，資本 NT\\$50 萬，同時持有不超過 NT\\$50 萬；"
+    if mode == "fade":
+        st.caption("開高走弱先賣：開盤比昨收高 3% 以上、第一根 5 分 K 收黑，09:05 先賣出；漲過第一根高點就停損買回，否則 13:20 買回。"
+                   "每檔最多用資本 30%，每筆最多虧 2%。漲停鎖死會買不回來，要付借券費。"
+                   "3.5 年測試平均每筆 +0.29%，但還不能排除是運氣，所以只記在這裡，不會出現在選股頁。")
+    only = mode in ("open", "fade")
+    st.caption(f"{'' if only else MODES[mode] + '模式。'}每天收盤後{'' if only else '照頁面規則'}自動模擬，資本 NT\\$50 萬，同時持有不超過 NT\\$50 萬；"
                "已記錄的日子不會改寫。「當日」＝收盤後用頁面同一份資料算的，應與頁面一致；"
                "「回補」＝事後用歷史 5 分 K 補算，價格可能差一檔。")
     nt = lambda v: f"{int(v):+,}"
@@ -492,6 +496,14 @@ def _sim_panel(mode):
     x = t[t["date"] == day]
     if x.empty:
         st.caption("這天沒有訊號。")
+        return
+    if mode == "fade":
+        st.dataframe(x.assign(股票=x["name"] + " " + x["code"], 備註=x["note"].fillna(""), pnl=x["pnl"].map(nt),
+                              cost=x["cost"].map(lambda v: f"{int(v):,}")).rename(columns={
+            "sell_time": "先賣出", "sell": "賣價", "stop": "停損", "buy_time": "買回", "buy": "買回價", "result": "原因",
+            "lots": "張", "cost": "金額 NT$", "pnl": "損益 NT$", "pnl_pct": "淨 %"})[
+            ["股票", "先賣出", "賣價", "停損", "買回", "買回價", "原因", "張", "金額 NT$", "損益 NT$", "淨 %", "備註"]],
+            hide_index=True, use_container_width=True)
         return
     st.dataframe(x.assign(股票=x["name"] + " " + x["code"], 備註=x["note"].fillna(""),
                           pnl=x["pnl"].map(nt), cost=x["cost"].map(lambda v: f"{int(v):,}")).rename(columns={
@@ -538,18 +550,9 @@ def _check(day, off, lens_url):
 def render(off, lens_url):
     st.markdown(CSS, unsafe_allow_html=True)
     st.markdown('<div class="dt"><h1 class="ttl">當沖選股</h1></div>', unsafe_allow_html=True)
-    if "aggr" not in st.session_state:
-        st.session_state.aggr = st.query_params.get("mode") == "aggr"
-    tc1, tc2 = st.columns([3, 1], vertical_alignment="center")
-    with tc1:
-        aggr = st.toggle("🔥 高風險高報酬模式", key="aggr",
-                         help="追強勢突破：08:45 預選，09:05 起可買；漲 3% 以上創今日新高、量是平常 2 倍；不看大盤；目標 3 倍風險；每筆最多虧 NT$10,000")
-    with tc2:
-        sim_on = st.toggle("模擬紀錄", key="sim_on", help="每天收盤後自動模擬的交易紀錄，打開才載入")
-    mode = "aggr" if aggr else "safe"
-    if aggr:
-        st.query_params["mode"] = "aggr"
-    elif "mode" in st.query_params:
+    sim_on = st.toggle("模擬紀錄", key="sim_on", help="每天收盤後自動模擬的交易紀錄，打開才載入")
+    mode = "safe"
+    if "mode" in st.query_params:   # 舊書籤 ?mode=aggr
         del st.query_params["mode"]
     bt = _verdict()
     if bt and (mode == "safe" or "aggr" in bt["rules"]):
@@ -594,8 +597,6 @@ def render(off, lens_url):
 **賣**：先碰到哪個就出：停損（近三根低點下一檔，0.8% 到 2.5%）、賣點（風險的 2 倍）、或 13:20 全部出清。
 
 **張數**：一筆最多虧 NT\\$7,500，含手續費與當沖稅。資本以 NT\\$50 萬計。
-
-**🔥 高風險高報酬模式**（開關在標題下方）：不看大盤；個股漲超過 3%、5 分 K 收紅突破今日高點、站在均價上、量是平常 2 倍以上就買。08:45 公布預選，09:00 開盤就開始看，第一根 5 分 K（09:00–09:05）收完、漲超過 3% 且收在高檔就能買，最快 09:05；11:35 後不進場。第一根還沒有均價和歷史量可比，停損改用這根的低點。停損在均價下一檔（1.5% 到 4%），賣點是風險的 3 倍（最多到漲停價），13:20 出清。一筆最多虧 NT\\$10,000（資本的 2%，上限）。勝率低、單筆輸贏大。
 
 | 大師 | 用在哪裡 |
 |---|---|
