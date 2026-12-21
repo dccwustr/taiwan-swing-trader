@@ -122,11 +122,32 @@ def pinned(d):
         return None
 
 
+def publish_universe(d, uni):
+    """把今天的名單推到 daytrade-sim 分支（sim/universe.json），沖賣頁直接讀，不用在雲端主機逐一抓證交所（會卡好幾分鐘）"""
+    ensure_pub()
+    path = os.path.join(PUB, "sim", "universe.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            if json.load(f).get("day") == d:
+                return
+    except Exception:
+        pass
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"day": d, **uni}, f, ensure_ascii=False)
+    git("add", "sim/universe.json")
+    git("commit", "-q", "-m", f"universe {d}")
+    r = git("push", "-q", "origin", BRANCH)
+    if r.returncode:
+        raise RuntimeError("universe push failed: " + r.stderr)
+    print(f"published universe for {d}")
+
+
 def pin_universe():
-    """08:50 執行：存下頁面今天用的名單（收盤後證交所會換成今天的表，就查不到了）"""
+    """08:50 執行：存下頁面今天用的名單（收盤後證交所會換成今天的表，就查不到了），並推上 GitHub 給沖賣頁用"""
     d = str(dt.datetime.now(dt.TST).date())
     if pinned(d):
-        print("already pinned"); return
+        print("already pinned")
+        return publish_universe(d, pinned(d))
     uni = dt.build_universe(blocked_today())
     if uni["date"] >= d:
         raise RuntimeError("證交所的表已經換成今天的，太晚了")
@@ -134,6 +155,7 @@ def pin_universe():
     with open(os.path.join(STATE, f"universe_{d}.json"), "w", encoding="utf-8") as f:
         json.dump(uni, f, ensure_ascii=False)
     print(f"pinned {len(uni['stocks'])} stocks for {d}")
+    publish_universe(d, uni)
 
 
 def signals_for_day(mode, d, D, days, mkts, idx, live=False):

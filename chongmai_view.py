@@ -171,6 +171,19 @@ def _live(uni, phase):
     st.markdown("".join(h) + "</div>", unsafe_allow_html=True)
 
 
+@st.cache_data(ttl=120, show_spinner=False)
+def _pinned(day):
+    """Mac 08:50 推上來的今天名單（和模擬紀錄同一份）；還沒推或抓不到就回傳 None，改成現抓"""
+    import requests
+    try:
+        r = requests.get(dv.SIM_URL + "universe.json", timeout=8)
+        r.raise_for_status()
+        u = r.json()
+        return u if u.get("day") == day and u.get("stocks") else None
+    except Exception:
+        return None
+
+
 def body():
     import tw_official as off
     now = datetime.now(dt.TST)
@@ -187,7 +200,7 @@ def body():
         return
     try:
         with st.spinner("準備今天的名單…"):
-            uni = dv._universe(day, off)
+            uni = _pinned(day) or dv._universe(day, off)
     except Exception as e:
         st.error(f"名單準備失敗：{e}。請稍後重新整理。")
         return
