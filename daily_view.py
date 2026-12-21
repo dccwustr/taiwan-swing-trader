@@ -180,6 +180,9 @@ def _body(rule):
         h.append(_card(rule, p, live, px, q.get("prev") or p["close"], mins, dd))
     if not P:
         h.append('<div class="bar"><b>今天沒有合格的股票，不用買</b></div>')
+    elif len(P) < 5:
+        why = "其他股票不是還在跌勢，就是一天波動超過 4.5%，不算穩健" if rule == "safe" else "其他的是虧損公司、同產業重複，或有其他風險"
+        h.append(f'<div class="ln" style="margin:-4px 0 18px">今天只有 {len(P)} 檔符合條件，不硬湊到 5 檔：{why}。</div>')
     if R is not None:
         h.append(_open_table(R, rule, Q))
     a, b = TEST[rule]
@@ -222,7 +225,7 @@ def render():
 
 **再避開**：處置股、變更交易、重大風險公告、要辦現金增資、近四季虧損、5 天內開股東會、快要除權息。穩健股還會避開注意股、營收衰退和新聞偏空的。
 
-**高風險高報酬**：漲勢最強的前 3 檔。**穩健股**：波動最小的前 3 檔。同產業只留一檔。
+**高風險高報酬**：漲勢最強的前 5 檔。**穩健股**：波動最小的前 5 檔（一天波動 4.5% 以內，不夠就少給）。同產業只留一檔。
 
 **美股和夜盤**：用來估今天開高或開低。美股的影響大多在開盤那一刻就反映完了，所以不用來選股。
 
