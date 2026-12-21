@@ -450,7 +450,7 @@ def _sim(name):
     return pd.read_csv(io.StringIO(r.text), dtype={"code": str})
 
 
-def _sim_panel(mode):
+def _sim_panel(mode, fixed=False):
     """每天收盤後的模擬紀錄（Mac 上的 daytrade_sim.py 產生）。只在打開按鈕時才載入"""
     try:
         days, trades = _sim("days.csv"), _sim("trades.csv")
@@ -458,7 +458,8 @@ def _sim_panel(mode):
         st.warning(f"模擬紀錄抓不到：{e}")
         return
     kinds = {"穩健": "safe", "開高走弱先賣（只模擬）": "fade"}   # 🔥 突破才買、開盤價買：2026-12-19 Derek 決定停用
-    mode = kinds[st.radio("紀錄", list(kinds), horizontal=True, label_visibility="collapsed", key="sim_kind")]
+    if not fixed:
+        mode = kinds[st.radio("紀錄", list(kinds), horizontal=True, label_visibility="collapsed", key="sim_kind")]
     d = days[days["mode"] == mode].sort_values("date", ascending=False)
     t = trades[trades["mode"] == mode]
     if d.empty:

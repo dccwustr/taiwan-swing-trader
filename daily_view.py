@@ -12,7 +12,7 @@ import streamlit as st
 import daytrade_live as dt
 from daytrade_view import CSS, SIM_URL, _col, _sim, _sim_panel, fp
 
-MODES = {"high": "高風險高報酬", "safe": "穩健股"}
+MODES = {"high": "高風險高報酬", "safe": "穩健股", "short": "沖賣"}
 DAYS = {"high": 60, "safe": 10}
 TEST = {"high": ("類似選法過去測試 440 筆：贏 33%，贏時平均 +22%，輸時平均 −11%，合計每筆 −0.2%，輸給 0050。", "這個選股法沒有證明有效，只用虧得起的錢。"),
         "safe": ("類似選法過去測試 1,615 筆：贏 56%，合計每筆 +0.3%，但大盤偏弱時每筆 −0.2%，也輸給 0050。", "波動比較小，不代表保證賺錢。")}
@@ -231,6 +231,13 @@ def render():
     st.markdown(CSS + EXTRA, unsafe_allow_html=True)
     st.markdown('<div class="dt"><h1 class="ttl">選股建議</h1></div>', unsafe_allow_html=True)
     rule = st.segmented_control("選法", list(MODES), format_func=MODES.get, default="high", key="rule", label_visibility="collapsed") or "high"
+    if rule == "short":   # Derek 2026-12-21：當沖先賣後買，即時頁（規則＝模擬紀錄的開高走弱先賣）
+        import chongmai_view
+        chongmai_view.body()
+        if st.toggle("買賣紀錄", key="rec_on"):
+            with st.container(border=True):
+                _sim_panel("fade", fixed=True)
+        return
     st.fragment(run_every=5)(_body)(rule)
     if st.toggle("買賣紀錄", key="rec_on"):
         with st.container(border=True):
