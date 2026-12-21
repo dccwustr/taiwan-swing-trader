@@ -17,7 +17,7 @@ DAYS = {"high": 60, "safe": 10}
 TEST = {"high": ("類似選法過去測試 440 筆：贏 33%，贏時平均 +22%，輸時平均 −11%，合計每筆 −0.2%，輸給 0050。", "這個選股法沒有證明有效，只用虧得起的錢。"),
         "safe": ("類似選法過去測試 1,615 筆：贏 56%，合計每筆 +0.3%，但大盤偏弱時每筆 −0.2%，也輸給 0050。", "波動比較小，不代表保證賺錢。")}
 EXTRA = """<style>.dt .three b{white-space:nowrap}.dt .g{color:#b6c1d1}.dt .card.off{opacity:.55}
-.dt .ln+.ln{margin-top:3px}@media(max-width:640px){.dt .three b{font-size:18px}.dt .three div+div{padding-left:10px}}</style>"""
+.dt .ln+.ln{margin-top:3px}.dt table.wl td.note{white-space:normal;color:#b6c1d1;min-width:150px}@media(max-width:640px){.dt .three b{font-size:18px}.dt .three div+div{padding-left:10px}}</style>"""
 
 
 @st.cache_data(ttl=45, show_spinner=False)
@@ -119,6 +119,21 @@ def _card(rule, p, live, px, prev, mins, day):
             f'<div class="ln sub">{_size(p["shares"])} · 約 NT${p["amount"]:,} · {money} · 最久抱 {DAYS[rule]} 個交易日</div></div>')
 
 
+def _watch(WL, Q):
+    """觀察名單：排名接下來的股票與沒入選的原因，不給買點"""
+    live = bool(Q)
+    h = [f'<h3>觀察名單（{len(WL)} 檔，現在還不建議買）</h3><table class="wl"><tr><th>股票</th><th>{"現價" if live else "收盤"}</th>'
+         '<th class="m0">60 日漲跌</th><th class="m0">一天波動</th><th class="l">為什麼還沒列入</th></tr>']
+    for w in WL:
+        q = Q.get(w["code"]) or {}
+        px, pc = q.get("price") or w["close"], (q["price"] / q["prev"] - 1) * 100 if q.get("price") and q.get("prev") else None
+        h.append(f'<tr><td>{escape(w["name"])} <span class="sub">{w["code"]}</span></td>'
+                 f'<td class="{_col(pc)}">{fp(px)}{f" <small>{pc:+.1f}%</small>" if pc is not None else ""}</td>'
+                 f'<td class="m0 {_col(w["r60"])}">{w["r60"]:+d}%</td><td class="m0">{w["atrp"]:.1f}%</td>'
+                 f'<td class="l note">{escape(w["note"])}</td></tr>')
+    return "".join(h) + '</table><div class="ln sub" style="margin:-10px 0 18px">條件到了，之後的早上就會出現在上面的建議裡。</div>'
+
+
 def _records():
     try:
         R = _sim("list_records.csv")
@@ -159,7 +174,8 @@ def _body(rule):
     current, live = J["date"] >= want, J["date"] == today and 510 <= mins < 815
     R = _records()
     held = list(R[(R["rule"] == rule) & (R["status"] == "open")]["code"]) if R is not None else []
-    codes = tuple(sorted({p["code"] for L in J["lists"].values() for p in L} | set(held)))
+    WL = J.get("watch", {}).get(rule, [])
+    codes = tuple(sorted({p["code"] for L in J["lists"].values() for p in L} | set(held) | {w["code"] for w in WL}))
     Q = _quotes(codes, int(time.time() // 5)) if 540 <= mins < 815 and now.weekday() < 5 and codes else {}
     tr = _trial(codes, int(time.time() // 10)) if live and mins < 540 and codes else {}
     d0, dd = datetime.strptime(J["date"], "%Y-%m-%d"), J["data_date"][5:].replace("-", "/")
@@ -183,6 +199,8 @@ def _body(rule):
     elif len(P) < 5:
         why = "其他股票不是還在跌勢，就是一天波動超過 4.5%，不算穩健" if rule == "safe" else "其他的是虧損公司、同產業重複，或有其他風險"
         h.append(f'<div class="ln" style="margin:-4px 0 18px">今天只有 {len(P)} 檔符合條件，不硬湊到 5 檔：{why}。</div>')
+    if WL:
+        h.append(_watch(WL, Q))
     if R is not None:
         h.append(_open_table(R, rule, Q))
     a, b = TEST[rule]
