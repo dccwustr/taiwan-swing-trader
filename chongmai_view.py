@@ -176,7 +176,7 @@ def _pinned(day):
     """Mac 08:50 推上來的今天名單（和模擬紀錄同一份）；還沒推或抓不到就回傳 None，改成現抓"""
     import requests
     try:
-        r = requests.get(dv.SIM_URL + "universe.json", timeout=8)
+        r = requests.get(dv.sim_url() + "universe.json", timeout=8)
         r.raise_for_status()
         u = r.json()
         return u if u.get("day") == day and u.get("stocks") else None

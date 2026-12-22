@@ -10,7 +10,7 @@ import requests
 import streamlit as st
 
 import daytrade_live as dt
-from daytrade_view import CSS, SIM_URL, _col, _sim, _sim_panel, fp
+from daytrade_view import CSS, _col, _sim, _sim_panel, fp, sim_url
 
 MODES = {"high": "高風險高報酬", "safe": "穩健股", "short": "沖賣"}
 DAYS = {"high": 60, "safe": 10}
@@ -26,7 +26,7 @@ def _list():
     if local:
         with open(os.path.join(local, "list.json"), encoding="utf-8") as f:
             return json.load(f)
-    r = requests.get(SIM_URL + "list.json", timeout=10)
+    r = requests.get(sim_url() + "list.json", timeout=10)
     r.raise_for_status()
     return json.loads(r.content.decode("utf-8"))
 

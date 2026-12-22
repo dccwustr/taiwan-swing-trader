@@ -2,6 +2,7 @@
 """當沖選股頁：每秒報價，排出今天最好的選擇與買點／停損／賣點。只給建議，不下單。規則在 daytrade_live.py。"""
 import json
 import os
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -438,6 +439,18 @@ def _live(uni, hist, lenses, phase, mode="safe"):
 SIM_URL = "https://raw.githubusercontent.com/dccwustr/taiwan-swing-trader/daytrade-sim/sim/"
 
 
+@st.cache_data(ttl=30, show_spinner=False)
+def sim_url():
+    """分支網址會被 GitHub 快取 5 分鐘；先問分支最新的 commit，再讀那一版，新名單才會馬上出現。問不到就用原本的網址"""
+    try:
+        r = requests.get("https://github.com/dccwustr/taiwan-swing-trader.git/info/refs?service=git-upload-pack", timeout=5)
+        r.raise_for_status()
+        sha = re.search(r"([0-9a-f]{40}) refs/heads/daytrade-sim\n", r.text).group(1)
+        return SIM_URL.replace("/daytrade-sim/", f"/{sha}/")
+    except Exception:
+        return SIM_URL
+
+
 @st.cache_data(ttl=600, show_spinner=False)
 def _sim(name):
     import io
@@ -445,7 +458,7 @@ def _sim(name):
     local = os.environ.get("DAYTRADE_SIM_DIR")   # 本機預覽用
     if local:
         return pd.read_csv(os.path.join(local, name), dtype={"code": str})
-    r = requests.get(SIM_URL + name, timeout=10)
+    r = requests.get(sim_url() + name, timeout=10)
     r.raise_for_status()
     return pd.read_csv(io.StringIO(r.text), dtype={"code": str})
 
