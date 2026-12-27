@@ -183,12 +183,20 @@ def _target(entry, atr):
     return dt.to_tick(entry + 4 * atr)
 
 
-def _card(rule, p, live, px, prev, mins, day, risk=None, own=None):
+def _card(rule, p, live, px, prev, mins, day, risk=None, own=None, unknown=False, old=False):
     act, cls = _act(rule, p, live, px, mins)
     stop_buy = False
     if risk and p["status"] != "cancel" and (risk["kind"] == "in" or risk["need"] == 1):   # Derek 2026-12-26：快要處置就不建議買
         act, cls = ("處置中" if risk["kind"] == "in" else "快要處置") + "，先不要買", "hold"
         stop_buy = True
+    elif p["status"] != "cancel" and old:
+        act, cls = "舊名單，不要照著買", "hold"
+    elif p["status"] != "cancel" and unknown:   # 處置名單抓不到時不能當成沒事
+        act, cls = "無法確認處置風險，先不要買", "hold"
+        stop_buy = True
+    elif p["status"] != "cancel" and live and mins >= 540 and not px:
+        gone = mins >= 805 or (rule == "high" and mins >= 570)
+        act, cls = "現價抓不到，今天的買進時間也過了" if gone else f"現價抓不到，先看券商報價，超過 {fp(p['buy'])} 不要買", "hold"
     pc = (px / prev - 1) * 100 if px and prev else None
     top = (f'<span class="px {_col(pc)}">{fp(px)} <small>{"試撮 " if mins < 540 else ""}{pc:+.2f}%</small></span>' if live and pc is not None
            else f'<span class="px">{fp(p["close"])} <small class="sub">{day} 收盤</small></span>')
@@ -313,7 +321,7 @@ def _body(rule):
              f'<span>加權 {M["taiex"]:,}，{"低於" if M["weak"] else "高於"} 60 日均線 {M["ma60"]:,}</span>{us}{night}</div>')
     if M["tip"] and current:
         h.append(f'<div class="ln" style="margin:-6px 0 16px">{escape(M["tip"])}</div>')
-    K, _ = _risk(tuple(sorted(p["code"] for p in P)))
+    K, unknown = _risk(tuple(sorted(p["code"] for p in P)))
     try:
         un = _uncounted(tuple(sorted({p["code"] for p in P} | {w["code"] for w in WL})), int(time.time() // 600))
     except Exception:
@@ -322,7 +330,7 @@ def _body(rule):
     for p in P:
         q = Q.get(p["code"]) or {}
         px = q.get("price") if mins >= 540 else tr.get(p["code"]) or p.get("pre")
-        h.append(_card(rule, _clean(p, un), live, px, q.get("prev") or p["close"], mins, dd, K.get(p["code"]), own.get(p["code"])))
+        h.append(_card(rule, _clean(p, un), live, px, q.get("prev") or p["close"], mins, dd, K.get(p["code"]), own.get(p["code"]), unknown, not current))
     if not P:
         h.append('<div class="bar"><b>今天沒有合格的股票，不用買</b></div>')
     elif len(P) < 5:
