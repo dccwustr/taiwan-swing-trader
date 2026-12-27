@@ -1,0 +1,86 @@
+{
+ "date": "2026-12-28",
+ "data_date": "2026-12-24",
+ "stage": "prelim",
+ "weak": true,
+ "riskOk": true,
+ "items": [
+  {
+   "rule": "high",
+   "code": "7765",
+   "name": "中華資安",
+   "close": 688.0,
+   "buy": 714,
+   "stop": 583,
+   "target": 924,
+   "shares": 37,
+   "hold": "快要處置"
+  },
+  {
+   "rule": "high",
+   "code": "2471",
+   "name": "資通",
+   "close": 94.3,
+   "buy": 98.8,
+   "stop": 76.3,
+   "target": 134.5,
+   "shares": 219,
+   "hold": null
+  },
+  {
+   "rule": "high",
+   "code": "3704",
+   "name": "合勤控",
+   "close": 54.7,
+   "buy": 56.6,
+   "stop": 47.1,
+   "target": 71.8,
+   "shares": 516,
+   "hold": null
+  },
+  {
+   "rule": "high",
+   "code": "2355",
+   "name": "敬鵬",
+   "close": 58.6,
+   "buy": 61.3,
+   "stop": 47.8,
+   "target": 82.9,
+   "shares": 365,
+   "hold": null
+  },
+  {
+   "rule": "high",
+   "code": "6446",
+   "name": "藥華藥",
+   "close": 1440.0,
+   "buy": 1480,
+   "stop": 1280,
+   "target": 1805,
+   "shares": 24,
+   "hold": null
+  },
+  {
+   "rule": "safe",
+   "code": "2412",
+   "name": "中華電",
+   "close": 170.0,
+   "buy": 168.0,
+   "stop": 161.5,
+   "target": 174.5,
+   "shares": 702,
+   "hold": null
+  },
+  {
+   "rule": "safe",
+   "code": "2603",
+   "name": "長榮",
+   "close": 256.0,
+   "buy": 252.0,
+   "stop": 236.5,
+   "target": 267.5,
+   "shares": 304,
+   "hold": null
+  }
+ ]
+}
