@@ -12,6 +12,7 @@ import streamlit as st
 
 import daytrade_live as dt
 import disposal
+from cyber import CYBER
 from daytrade_view import CSS, _col, _sim, _sim_panel, fp, sim_url
 
 MODES = {"high": "高風險高報酬", "safe": "穩健股", "short": "沖賣"}
@@ -367,6 +368,7 @@ def _panel(rule):
 
 def render():
     st.markdown(CSS + EXTRA, unsafe_allow_html=True)
+    st.markdown(CYBER, unsafe_allow_html=True)
     st.markdown('<div class="dt"><h1 class="ttl">選股建議</h1></div>', unsafe_allow_html=True)
     rule = st.segmented_control("選法", list(MODES), format_func=MODES.get, default="high", key="rule", label_visibility="collapsed") or "high"
     if rule == "short":   # Derek 2026-12-21：當沖先賣後買，即時頁（規則＝模擬紀錄的開高走弱先賣）
@@ -393,7 +395,7 @@ def render():
 
 **美股和夜盤**：用來估今天開高或開低。美股的影響大多在開盤那一刻就反映完了，所以不用來選股。
 
-**股數**：停損時最多虧 NT\\$10,000，大盤偏弱時減半。每檔最多 NT\\$150,000。不滿一張要用「盤中零股」下單。
+**股數**：停損時最多虧 NT\\$10,000，大盤偏弱時減半。每檔最多 NT\\$1,000,000。不滿一張要用「盤中零股」下單。
 
 新聞、股東會和公告能不能提高勝率，還沒有歷史資料可以證明，要看之後的買賣紀錄。
 """)
