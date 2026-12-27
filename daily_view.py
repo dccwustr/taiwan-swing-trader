@@ -2,6 +2,7 @@
 """選股建議頁：兩個按鈕（高風險高報酬／穩健股）。名單由 Mac 每天早上算好推到 daytrade-sim 分支，這裡只顯示與對照現價。"""
 import json
 import os
+import re
 import time
 from datetime import datetime, timedelta
 from html import escape
@@ -102,6 +103,27 @@ def _risk(codes):
         return {}, True
 
 
+@st.cache_data(ttl=600, show_spinner=False)
+def _uncounted(codes, slot):
+    """最近一次列注意股的原因不計入處置的股票（只有第一到第八款算）→ {code: 日期}"""
+    N, _ = _notices(slot)
+    out = {}
+    for c in codes:
+        if N.get(c):
+            d = max(N[c])
+            if not N[c][d] & set("一二三四五六七八"):
+                out[c] = str(d)
+    return out
+
+
+def _clean(p, un):
+    """卡片文字：拿掉只看標題的新聞多空；注意股的原因不計入處置就照實說"""
+    keep = lambda L: [x for x in L if not x.startswith("近兩天新聞")]
+    bad = [f"{_md(un[p['code']])} 被列注意股，但這次的原因不計入處置" if "被列注意股" in b and p["code"] in un else b for b in keep(p["bad"])]
+    news = [n for n in p["news"] if not re.search("漲停股|買超|賣超|融資動態|盤前", n[2])]   # 排行與回顧文不是這家公司的新聞
+    return dict(p, good=keep(p["good"]), bad=bad, news=news)
+
+
 def _md(d):
     d = str(d)
     return f"{int(d[5:7])}/{int(d[8:10])}"
@@ -161,10 +183,12 @@ def _target(entry, atr):
     return dt.to_tick(entry + 4 * atr)
 
 
-def _card(rule, p, live, px, prev, mins, day, risk=None):
+def _card(rule, p, live, px, prev, mins, day, risk=None, own=None):
     act, cls = _act(rule, p, live, px, mins)
+    stop_buy = False
     if risk and p["status"] != "cancel" and (risk["kind"] == "in" or risk["need"] == 1):   # Derek 2026-12-26：快要處置就不建議買
         act, cls = ("處置中" if risk["kind"] == "in" else "快要處置") + "，先不要買", "hold"
+        stop_buy = True
     pc = (px / prev - 1) * 100 if px and prev else None
     top = (f'<span class="px {_col(pc)}">{fp(px)} <small>{"試撮 " if mins < 540 else ""}{pc:+.2f}%</small></span>' if live and pc is not None
            else f'<span class="px">{fp(p["close"])} <small class="sub">{day} 收盤</small></span>')
@@ -178,7 +202,10 @@ def _card(rule, p, live, px, prev, mins, day, risk=None):
         money = f"漲到約賺 NT${p['gain']:,} · 跌到約虧 NT${p['loss']:,}"
     cells = "".join(f'<div><span>{a}</span><b class="{k}">{v}</b></div>' for a, v, k in bx)
     ln = ""
-    if p["held"]:
+    if own is not None:
+        ln += (f'<div class="ln warn">App {_md(own["entry_date"])} 已模擬買進，買價 {fp(own["entry"])}，賣出價看下面的表。'
+               + ("" if stop_buy else "上面是今天才買的價格，有買的不用再買。") + "</div>")
+    elif p["held"]:
         ln += '<div class="ln warn">之前已經建議過，有買的不用再買。</div>'
     if p["good"]:
         ln += f'<div class="ln">{escape("；".join(p["good"]))}</div>'
@@ -191,8 +218,8 @@ def _card(rule, p, live, px, prev, mins, day, risk=None):
         ln += f'<div class="ln sub">新聞 {t[:5].replace("-", "/")}：{escape(title[:45])}（{escape(src)}）</div>'
     fl = '<div class="flag {1}">{0}</div>'.format(*_flag(risk)) if risk else ""
     return (f'<div class="card{" on" if cls == "buy" else " off" if p["status"] == "cancel" else ""}"><div class="top"><span class="nm">{escape(p["name"])} <span class="sub">{p["code"]}</span></span>{top}</div>'
-            f'<div class="act {cls}">{escape(act)}</div>{fl}<div class="three">{cells}</div>{ln}'
-            f'<div class="ln sub">{_size(p["shares"])} · 約 NT${p["amount"]:,} · {money} · 最久抱 {DAYS[rule]} 個交易日</div></div>')
+            f'<div class="act {cls}">{escape(act)}</div>{fl}' + ("" if stop_buy else f'<div class="three">{cells}</div>') + ln
+            + ("" if stop_buy else f'<div class="ln sub">{_size(p["shares"])} · 約 NT${p["amount"]:,} · {money} · 最久抱 {DAYS[rule]} 個交易日</div>') + "</div>")
 
 
 def _watch(WL, Q):
@@ -222,7 +249,7 @@ def _open_table(R, rule, Q):
     O = R[(R["rule"] == rule) & (R["status"] == "open")]
     if O.empty:
         return ""
-    h = ['<h3>之前建議、還沒賣的</h3><table><tr><th>股票</th><th class="m0">買進日</th><th>買</th><th>現價</th><th>賣：跌到</th><th>賣：漲到</th></tr>']
+    h = ['<h3>App 之前建議、還沒賣的</h3><div class="ln warn" style="margin:-4px 0 10px">賣出價是照 App 的買價算的。你的買價不同，就不要照這裡賣。</div><table><tr><th>股票</th><th class="m0">買進日</th><th>App 買價</th><th>現價</th><th>賣：跌到</th><th>賣：漲到</th></tr>']
     for _, r in O.iterrows():
         px = (Q.get(r["code"]) or {}).get("price") or r["last"]
         g = dt_net(r["entry"], px)
@@ -287,17 +314,23 @@ def _body(rule):
     if M["tip"] and current:
         h.append(f'<div class="ln" style="margin:-6px 0 16px">{escape(M["tip"])}</div>')
     K, _ = _risk(tuple(sorted(p["code"] for p in P)))
+    try:
+        un = _uncounted(tuple(sorted({p["code"] for p in P} | {w["code"] for w in WL})), int(time.time() // 600))
+    except Exception:
+        un = {}
+    own = {r["code"]: r for _, r in R[(R["rule"] == rule) & (R["status"] == "open")].iterrows()} if R is not None else {}
     for p in P:
         q = Q.get(p["code"]) or {}
         px = q.get("price") if mins >= 540 else tr.get(p["code"]) or p.get("pre")
-        h.append(_card(rule, p, live, px, q.get("prev") or p["close"], mins, dd, K.get(p["code"])))
+        h.append(_card(rule, _clean(p, un), live, px, q.get("prev") or p["close"], mins, dd, K.get(p["code"]), own.get(p["code"])))
     if not P:
         h.append('<div class="bar"><b>今天沒有合格的股票，不用買</b></div>')
     elif len(P) < 5:
         why = "其他股票不是還在跌勢，就是一天波動超過 4.5%，不算穩健" if rule == "safe" else "其他的是虧損公司、同產業重複，或有其他風險"
         h.append(f'<div class="ln" style="margin:-4px 0 18px">今天只有 {len(P)} 檔符合條件，不硬湊到 5 檔：{why}。</div>')
     if WL:
-        h.append(_watch(WL, Q))
+        fix = lambda w: re.sub(r"[\d/]+ 被列注意股，再漲太快可能被處置", f"{_md(un[w['code']])} 被列注意股，但這次的原因不計入處置", w["note"]) if w["code"] in un else w["note"]
+        h.append(_watch([dict(w, note=fix(w)) for w in WL], Q))
     if R is not None:
         h.append(_open_table(R, rule, Q))
     a, b = TEST[rule]
