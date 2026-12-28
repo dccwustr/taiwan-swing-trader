@@ -159,12 +159,10 @@ def _act(rule, p, live, px, mins):
         return p["note"], "hold"
     if not live or not px:
         return plan, ""
+    if mins < 540:   # 試撮價常和開盤差很多（33 次有 19 次超過 2%），只顯示、不拿來判斷
+        return plan, ""
     if px <= p["stop"]:
         return "已跌到停損價以下，今天不要買", "hold"
-    if mins < 540:
-        if rule == "high" and px > p["buy"]:
-            return f"試撮 {fp(px)}，太貴，先不要買", "hold"
-        return plan, ""
     if mins >= 805:
         return "今天的買進時間過了", "hold"
     if rule == "high":
