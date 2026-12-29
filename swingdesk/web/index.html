@@ -56,6 +56,7 @@ footer{padding:0 14px 12px}footer span{display:block;margin:4px 0 0}
 <div><div class="p v v1" style="flex:none"><h2>200 萬怎麼分</h2><div id="mp"></div></div><div class="p v v1" style="flex:none"><h2>先知道風險</h2><div id="rk"></div></div><div class="p f v v1"><h2>注意</h2><div id="nt"></div><h2 style="margin-top:12px">怎麼選出來的</h2><div id="fn"></div></div></div>
 </div><footer><b>只有過去的測試，還沒有實際紀錄。先看模擬，不要直接用真錢。</b><span>只給建議，不會下單。</span></footer>
 <nav id="nav"><button data-t="1">現在</button><button data-t="2">持股</button><button data-t="3">K 線</button><button data-t="4">下次名單</button></nav>
+<style>/* Streamlit 的圖示在手機右下角，分頁往上移才不會被蓋住 */@media(max-width:820px){nav{padding-bottom:50px!important}body{padding-bottom:124px!important}}</style>
 <script>
 /* 雲端版：畫面原本用 fetch 拿資料，這裡改成由 Streamlit 每 2 秒送進來 */
 (()=>{const up=(type,o)=>parent.postMessage({isStreamlitMessage:true,type,...o},'*');let S=null,C=null,at=0,want='';
