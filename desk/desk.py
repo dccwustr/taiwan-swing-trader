@@ -375,6 +375,18 @@ def verdict(b):
 
 
 # ── 沖賣（先賣後買）：開高走弱先賣。照抄 daytrade_sim.py 的 fade 規則，數字不可改 ─────────────
+def mac_list(f):
+    """櫃買中心擋雲端主機：先拿 Mac 08:50 推到 desk-state 分支的名單，日期不同就不用"""
+    try:
+        t = get("https://github.com/dccwustr/taiwan-swing-trader.git/info/refs?service=git-upload-pack", timeout=8).text
+        x = re.search(r"([0-9a-f]{40}) refs/heads/desk-state\n", t).group(1)
+        j = get(f"https://raw.githubusercontent.com/dccwustr/taiwan-swing-trader/{x}/universe.json", timeout=15).json()
+        if j["day"] == META["day"]:
+            json.dump(j, open(f, "w"), ensure_ascii=False)
+    except Exception:
+        traceback.print_exc()
+
+
 def fade_load():
     if time.time() < PINNED[0]:
         return
@@ -1040,13 +1052,15 @@ def live():
     f = os.path.join(DATA, f"universe_{META['day']}.json")
     while not U:
         try:
+            if not os.path.exists(f):
+                mac_list(f)
             if os.path.exists(f):
                 j = json.load(open(f)); META.update(j["meta"]); U.update(j["U"])
             else:
                 U.update(build(t.date()))
                 json.dump(dict(meta={k: META[k] for k in ("elig_tw", "elig_otc", "notice")}, U=U), open(f, "w"), ensure_ascii=False)
         except Exception as e:
-            traceback.print_exc(); SCAN["stage"] = f"名單抓不到：{e}"; log("err", SCAN["stage"]); time.sleep(20)
+            traceback.print_exc(); SCAN["stage"] = "今天的名單還沒送到，電腦 08:50 開機後約 2 分鐘會好"; log("err", SCAN["stage"]); time.sleep(20)
     ORDER.extend(sorted(U)); IDX.update({s: i for i, s in enumerate(ORDER)})
     fade_load()
     log("sys", f"名單好了：{len(ORDER)} 檔，{sum(u['el'] for u in U.values())} 檔可當沖，{sum(bool(u['blk']) for u in U.values())} 檔處置或快處置")
