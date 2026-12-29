@@ -1,7 +1,7 @@
 {
  "date": "2026-12-29",
  "data_date": "2026-12-28",
- "stage": "prelim",
+ "stage": "final",
  "made": "2026-12-29 08:24",
  "market": {
   "taiex": 37870,
@@ -78,7 +78,9 @@
      ]
     ],
     "status": "ok",
-    "note": ""
+    "note": "",
+    "pre": 660.0,
+    "hold": "快要處置"
    },
    {
     "code": "2471",
@@ -120,7 +122,9 @@
      ]
     ],
     "status": "ok",
-    "note": ""
+    "note": "",
+    "pre": 86.9,
+    "hold": null
    },
    {
     "code": "3704",
@@ -159,7 +163,9 @@
      ]
     ],
     "status": "ok",
-    "note": ""
+    "note": "",
+    "pre": 54.9,
+    "hold": null
    },
    {
     "code": "6446",
@@ -203,7 +209,9 @@
      ]
     ],
     "status": "ok",
-    "note": ""
+    "note": "",
+    "pre": 1515.0,
+    "hold": null
    },
    {
     "code": "2618",
@@ -246,7 +254,9 @@
      ]
     ],
     "status": "ok",
-    "note": ""
+    "note": "",
+    "pre": 45.85,
+    "hold": null
    }
   ],
   "safe": [
@@ -292,7 +302,9 @@
      ]
     ],
     "status": "ok",
-    "note": ""
+    "note": "",
+    "pre": 170.0,
+    "hold": null
    },
    {
     "code": "2603",
@@ -337,7 +349,9 @@
      ]
     ],
     "status": "ok",
-    "note": ""
+    "note": "",
+    "pre": 257.5,
+    "hold": null
    }
   ]
  },
@@ -539,5 +553,6 @@
   ]
  },
  "eligible": 16,
- "missing": []
+ "missing": [],
+ "checked": "2026-12-29 08:44"
 }
