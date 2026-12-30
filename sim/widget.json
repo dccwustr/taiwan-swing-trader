@@ -7,17 +7,6 @@
  "items": [
   {
    "rule": "high",
-   "code": "7765",
-   "name": "中華資安",
-   "close": 707.0,
-   "buy": 735,
-   "stop": 594,
-   "target": 962,
-   "shares": 34,
-   "hold": "處置中"
-  },
-  {
-   "rule": "high",
    "code": "6416",
    "name": "瑞祺電通",
    "close": 208.5,
@@ -58,6 +47,17 @@
    "stop": 1305,
    "target": 1810,
    "shares": 25,
+   "hold": null
+  },
+  {
+   "rule": "high",
+   "code": "4576",
+   "name": "大銀微系統",
+   "close": 301.5,
+   "buy": 314.0,
+   "stop": 250.5,
+   "target": 416.5,
+   "shares": 77,
    "hold": null
   },
   {
