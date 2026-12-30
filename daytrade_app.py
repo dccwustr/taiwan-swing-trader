@@ -13,4 +13,9 @@ if old:
     daily_view.render()
 else:
     from desk import view
+    t = os.path.getmtime(view.__file__)
+    if getattr(view, "LOADED", None) != t:          # 網站換新版時不會自己重讀這個檔
+        import importlib
+        view = importlib.reload(view)
+        view.LOADED = t
     view.render()
