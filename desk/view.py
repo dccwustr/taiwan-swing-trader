@@ -26,13 +26,23 @@ def _ver():
 
 
 def _stop_old():
-    """換新版時，把舊版的背景程式停掉（只停自己開的 desk.py）"""
+    """換新版時，把舊版的背景程式停掉（只停自己開的 desk.py）。雲端沒有 ps 指令，直接看 /proc"""
+    me, pids = os.path.join(HERE, "desk.py"), []
     try:
-        pid = int(open(os.path.join(HERE, "data", "pid")).read())
-        if os.path.join(HERE, "desk.py") in subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout or \
-                os.path.join(HERE, "desk.py").encode() in open(f"/proc/{pid}/cmdline", "rb").read():
+        if os.path.isdir("/proc"):
+            for d in filter(str.isdigit, os.listdir("/proc")):
+                try:
+                    if me.encode() in open(f"/proc/{d}/cmdline", "rb").read().split(b"\0"):
+                        pids.append(int(d))
+                except OSError:
+                    pass
+        else:
+            pid = int(open(os.path.join(HERE, "data", "pid")).read())
+            if me in subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout:
+                pids.append(pid)
+        for pid in pids:
             os.kill(pid, signal.SIGTERM)
-            time.sleep(1)
+        time.sleep(1 if pids else 0)
     except Exception:
         pass
 
