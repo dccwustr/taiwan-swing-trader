@@ -733,7 +733,7 @@ def fade_states(S, t, m):
 
 def step(mode):
     t, m, safe = time.time() if not META["replay"] else now().timestamp(), mins(), mode == "safe"
-    T, W, C = [], [], CHECKS[mode]
+    T, W, X, C = [], [], [], CHECKS[mode]
     for (md, s), e in list(EV.items()):
         q = Q.get(s)
         if md != mode or not e or not q:
@@ -790,18 +790,22 @@ def step(mode):
             x["st"], x["do"] = "hold", "續抱，等停利或停損"
         x["net"] = round(pnl(x, x["exit"] if x["st"] in ("done", "sell") and x["exit"] else x["p"])) if x["take"] else 0
         x["fee"] = round(cost(x, x["exit"] if x["st"] in ("done", "sell") and x["exit"] else x["p"])) if x["take"] else 0
-        x["at"] = hm(x["slot"])
+        x["at"], x["until"] = hm(x["slot"]), hm(x["slot"] + 1)   # 買點只在這 5 分鐘有效
         nm = f"{x['n']} {x['c']}"
         if x["st"] == "buy":
-            say(k, "buy", "現在可買", f"{nm} {fp(x['entry'])} 買 {x['lots']} 張，停損 {fp(x['stop'])}、停利 {fp(x['target'])}", x["s"], True)
+            say(k, "buy", "現在買入", f"{nm}，{x['until']} 前、{fp(x['max_buy'])} 以下買 {x['lots']} 張，停損 {fp(x['stop'])}、停利 {fp(x['target'])}", x["s"], True)
         elif x["st"] == "extra":
-            say(k, "extra", "另一個買點", f"{nm} {fp(x['entry'])} 買 {x['lots']} 張（模擬已有部位）", x["s"])
+            X.append(x)
         elif x["st"] == "warn":
             say(k, "warn", "準備賣出", f"{nm} {x['do']}，現價 {fp(x['p'])}", x["s"], True)
         elif x["st"] == "sell":
             say(k, "sell", "現在賣出", f"{nm} {x['do']}，現價 {fp(x['p'])}，{x['lots']} 張", x["s"], True)
         elif x["st"] == "done" and SAID.get(k) in ("buy", "warn", "sell"):
             say(k, "done", "已結束", f"{nm} {x['do']} {fp(x['exit'])}，模擬 {x['net']:+,} 元", x["s"])
+    for x in sorted(X, key=lambda x: -x["val"]):           # 模擬沒錢買的也要講清楚；同一個 5 分鐘只跳一次通知
+        first = (mode, "x", x["slot"]) not in SAID
+        SAID.setdefault((mode, "x", x["slot"]), x["s"])
+        say((mode, x["s"], x["slot"]), "extra", "現在買入", f"{x['n']} {x['c']}，{x['until']} 前、{fp(x['max_buy'])} 以下買 {x['lots']} 張，停損 {fp(x['stop'])}（模擬沒有買）", x["s"], first)
     take = [x for x in T if x["take"]]
     got = sum(x["net"] for x in take if x["st"] in ("done", "sell"))
     halt = ("win" if got > 0 else "loss") if safe and abs(got) >= GOAL * .9 else ""
@@ -816,9 +820,9 @@ def step(mode):
             x["st"] = "ready" if near and len(miss) <= 1 else "wait"
             x["do"] = lack if safe else ("快到了，" if near else f"還差 {x['gap']:.1f}%，" if x["gap"] > 0 else "已碰到，等 5 分 K 收完，") + lack
         if x["st"] == "ready":
-            say((mode, x["s"], "w"), "ready", "準備進場", f"{x['n']} {x['c']}，{'回到' if safe else '突破'} {fp(x['entry'])} 附近才買，現價 {fp(x['p'])}", x["s"])
+            say((mode, x["s"], "w"), "ready", "先不要買，快到了", f"{x['n']} {x['c']}，預計買點 {fp(x['entry'])}，現價 {fp(x['p'])}", x["s"])
     W.sort(key=lambda x: (RANK[x["st"]], -sum(x["chk"]), abs(x["gap"])))
-    T.sort(key=lambda x: (RANK[x["st"]], -x["slot"]))
+    T.sort(key=lambda x: (RANK[x["st"]], -x["slot"], -x["val"]))
     act = [x for x in T if x["st"] not in ("done", "skip")]
     if not act and all(x["st"] == "off" for x in W):
         return T, W[:3], act, W, halt, got, S, N          # 收工後名單縮短，讓模擬買賣看得到
@@ -903,7 +907,7 @@ def banner(mode, P, halt, got, S=()):
     return dict(st="idle", a="沒有買點", b="繼續掃描，不要硬做")
 
 
-KEYS = ("s", "c", "n", "p", "pct", "entry", "stop", "target", "lots", "st", "do", "tag", "wild", "soc", "chk", "tape", "net", "at", "exit", "take", "side", "gap", "fee")
+KEYS = ("s", "c", "n", "p", "pct", "entry", "stop", "target", "lots", "st", "do", "tag", "wild", "soc", "chk", "tape", "net", "at", "exit", "take", "side", "gap", "fee", "until", "max_buy", "low")
 
 
 def slim(x):
@@ -926,7 +930,7 @@ def compose():
         take = [x for x in T + S if x["take"]]
         fin = [x for x in take if x["st"] in ("done", "sell")]
         foc = next((x["s"] for x in [x for x in S if x["take"] and x["st"] != "done"] + P + take if x["s"] in M), None) or next((s for s in HOT if s in M), None)
-        modes[k] = dict(ban=banner(k, P, halt, got, S), shorts=[slim(x) for x in S + N][:8], picks=[slim(x) for x in P], trades=[slim(x) for x in sorted(take, key=lambda x: -x["slot"])][:12], skipped=len(T + S) - len(take),
+        modes[k] = dict(ban=banner(k, P, halt, got, S), can=bool(540 <= m < 540 + (LASTS[k] + 2) * 5 and not halt), shorts=[slim(x) for x in S + N][:8], picks=[slim(x) for x in P], trades=[slim(x) for x in sorted(take, key=lambda x: -x["slot"])][:12], skipped=len(T + S) - len(take),
                         pool=sum(md == k for md, _ in list(EV)), pnl=dict(fee=sum(x["fee"] for x in take), short=sum(x["net"] for x in S if x["take"]), ns=sum(x["take"] for x in S), total=sum(x["net"] for x in take), n=len(take), fin=len(fin), win=sum(x["net"] > 0 for x in fin)),
                         chart=chart(foc, T, P, S) if foc else None, chk=[n for _, n in CHECKS[k]])
     iq, qs, live = Q.get("^TWII"), [Q[s] for s in ORDER if s in Q], None if META["replay"] else time.time()
