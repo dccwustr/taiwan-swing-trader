@@ -20,6 +20,7 @@ import requests
 
 import daytrade_live as dt
 import disposal
+import ring
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
@@ -28,6 +29,7 @@ num = dt._num
 SAFE_VAL = 500         # 穩健：今天成交 5 億以上
 MIN_VAL = 100          # 今天成交金額至少 1 億（百萬元）才列入候選
 RULE = {"aggr": "當沖：過去 3.5 年測試平均每筆虧約 0.8%。最近 49 個交易日照做，用 200 萬算，平均一天虧約 23,000 元，最差一天虧 11 萬。",
+        "ring": "圈圈：2026 全年模擬 46,066 筆，勝率 38%，每筆平均虧 0.68%。用 200 萬做，平均一天虧約 27,000 元，238 天只有 35 天賺錢。",
         "safe": "過去 3.5 年測試平均每筆虧約 0.8%。最近 49 個交易日照做，沒有一天賺到 3,000，5 天虧到約 3,000。"}
 SHORT_RULE = "過去 799 筆測試扣成本後平均每筆約 +0.07%，等於沒賺。要先跟券商簽「當沖券差借券」。漲停會買不回來。"
 PIN = "https://raw.githubusercontent.com/dccwustr/taiwan-swing-trader/{}/sim/universe.json"      # Mac 每天 08:50 推上來的 40 檔
@@ -47,7 +49,7 @@ LOCK = threading.RLock()
 CLOCK = [None]                                   # 回放時的模擬時間
 STATE = {}
 ARGS = None
-LAST = {"aggr": ([], [], []), "safe": ([], [], [])}
+LAST = {"aggr": ([], [], []), "safe": ([], [], []), "ring": ([], [], [])}
 MK = {}                                          # 大盤每根 5 分 K 是否偏強（穩健模式用）
 
 
@@ -586,11 +588,11 @@ def social_loop():
 
 # ── 交易狀態：兩個模式都是當沖、先買後賣、只做整張 ───────────────────────────────
 GOAL = 3000                                      # 穩健：一天賺到約 3,000 就收工；虧到 3,000 也停手（Derek 2026-12-29）
-MODES = ("aggr", "safe")
+MODES = ("aggr", "safe", "ring")
 SCHK = [("market", "大盤強"), ("strong", "漲逾1%"), ("moved", "拉過均價"), ("rising", "均價向上"), ("volume", "量夠"), ("touch", "回到均價"), ("turn", "收紅站回")]
-CHECKS = {"aggr": CHK, "safe": SCHK}
-LASTS = {"aggr": dt.AGGR["last"], "safe": dt.LAST_SLOT}
-NAME = {"aggr": "積極", "safe": "穩健", "fade": "沖賣"}
+CHECKS = {"aggr": CHK, "safe": SCHK, "ring": []}
+LASTS = {"aggr": dt.AGGR["last"], "safe": dt.LAST_SLOT, "ring": ring.LAST // 5 - 2}
+NAME = {"aggr": "積極", "safe": "穩健", "ring": "圈圈", "fade": "沖賣"}
 
 
 def fp(p):
@@ -657,11 +659,17 @@ def say(key, st, title, text, sym, loud=False):
         SAID[key] = st
         title = f"【{NAME[key[0]]}】{title}"
         log("act" if loud else "sig", f"{title}：{text}", sym)
+        if not META["replay"] and not ARGS.quiet:              # 收盤檢查（audit.py）要對照盤中真的跳了什麼
+            try:
+                with open(os.path.join(DATA, f"signals_{META['day']}.jsonl"), "a", encoding="utf-8") as f:
+                    f.write(json.dumps(dict(t=now().strftime("%H:%M:%S"), mode=key[0], s=sym, st=st, x=text), ensure_ascii=False) + "\n")
+            except OSError:
+                traceback.print_exc()
         if loud:
             notify(title, text)
 
 
-RANK = dict(buy=0, sell=1, warn=2, extra=3, high=3, hold=4, ready=5, stale=6, wait=7, off=8, done=9, skip=10)
+RANK = dict(buy=0, sell=1, warn=2, extra=3, high=3, hold=4, watch=5, ready=5, stale=6, wait=7, off=8, done=9, skip=10)
 
 
 def fades(t, m):
@@ -829,6 +837,84 @@ def step(mode):
     return T, (act + W)[:10], act, W, halt, got, S, N
 
 
+RC = {}                                          # 圈圈：每檔算好的結果，走完新的一分鐘才重算
+
+
+def ring_of(s, q, kn):
+    if not META["replay"]:                       # 盤中：抓資料那一刻還沒走完的那分鐘不能用，不然會出現假的買點
+        t = datetime.fromtimestamp(BAT.get(s, 0) - 8, dt.TST); kn = min(kn, t.hour * 60 + t.minute - 540)
+    m = [r for r in M.get(s) or [] if r[0] < kn]
+    key = (len(m), m[-1][0] if m else 0, kn >= 265)
+    if RC.get(s, (0,))[0] != key:
+        RC[s] = (key, ring.rings(m, q["prev"], q["lu"], kn >= 265), ring.near(m, q["prev"]) if m else None)
+    return RC[s][1:]
+
+
+def clk(k):
+    return f"{9 + k // 60:02d}:{k % 60:02d}"
+
+
+def step_ring():
+    """圈圈：起漲買，+2% 停利、-2% 停損；一檔可以做很多次。同時最多 3 檔、每筆最多 60 萬、當天虧 2 萬就停"""
+    t, m = time.time() if not META["replay"] else now().timestamp(), mins()
+    kn, T, W = m - 540, [], []
+    for s, q in list(Q.items()):
+        if s not in U or not q.get("today") or q["hi"] < q["prev"] * (1 + ring.UP) or why_not(s) or not ring.lots(q["p"]):
+            continue
+        old = not META["replay"] and 540 <= m < 805 and (t - q["seen"] > 75 or t - BAT.get(s, 0) > 150)
+        r = dict(s=s, c=U[s]["c"], n=U[s]["n"], p=q["p"], pct=round((q["p"] / q["prev"] - 1) * 100, 2), val=q["val"], tag=U[s]["tag"], old=bool(old), wild=bool(s in WILD and wild(WILD[s])), soc=None, chk=[], tape=None)
+        R, nr = ring_of(s, q, kn)
+        for i, x in enumerate(R):
+            T.append({**r, **x, "slot": x["at"] / 5, "exit_slot": x["end"] / 5 if x["end"] is not None else None, "min": x["at"], "lots": ring.lots(x["entry"]), "nth": i + 1, "max_buy": dt.to_tick(x["entry"] * 1.003), "result": "open" if x["exit"] is None else "done"})
+        if nr and not old and not (R and R[-1]["exit"] is None) and q["p"] < q["lu"] * .995:
+            W.append({**r, "entry": nr, "stop": ring.plan(nr, q["lu"])[0], "target": ring.plan(nr, q["lu"])[1], "lots": ring.lots(nr), "slot": kn / 5, "st": "ready", "do": "突破才買，還沒到先不要買"})
+    live, got, halt = [], 0, ""
+    for x in sorted(T, key=lambda x: (x["min"], -x["val"])):
+        for y in [y for y in live if y["result"] != "open" and y["end"] < x["min"]]:
+            live.remove(y); got += pnl(y, y["exit"])
+        x["take"] = bool(x["lots"]) and got > -ring.HALT and len(live) < ring.MAXN
+        x["skip"] = "" if x["take"] else "今天已停手" if got <= -ring.HALT else "同時已有 3 檔"
+        if x["take"]:
+            live.append(x)
+    if sum(pnl(x, x["exit"]) for x in T if x["take"] and x["result"] != "open") <= -ring.HALT:
+        halt = "loss"
+    for x in T:
+        k, nm = ("ring", x["s"], x["min"]), f"{x['n']} {x['c']}"
+        fresh = x["result"] == "open" and kn - x["min"] < 2 and not x["old"]
+        x["at"], x["until"] = clk(x["min"]), clk(x["min"] + 2)
+        if x["result"] != "open":
+            x["st"], x["do"] = ("sell" if x["take"] and kn - x["end"] < 2 else "done" if x["take"] else "skip"), x["why"]
+        elif not x["take"]:
+            x["st"], x["do"] = ("extra", "手上沒部位才買") if fresh and x["p"] <= x["max_buy"] and not halt else ("watch", "剛起漲，但今天已停手") if fresh and halt else ("skip", x["skip"])
+        elif x["old"]:
+            x["st"], x["do"] = "stale", "資料過期，先看券商"
+        elif x["p"] <= x["stop"]:
+            x["st"], x["do"] = "sell", "碰到停損"
+        elif x["p"] >= x["target"]:
+            x["st"], x["do"] = "sell", "碰到停利"
+        elif fresh:
+            x["st"], x["do"] = ("buy", "剛起漲") if x["p"] <= x["max_buy"] else ("high", f"超過 {fp(x['max_buy'])}，不追")
+        elif m >= 795:
+            x["st"], x["do"] = "warn", "13:20 前要賣掉"
+        elif x["p"] <= x["stop"] * 1.003:
+            x["st"], x["do"] = "warn", f"接近停損 {fp(x['stop'])}"
+        else:
+            x["st"], x["do"] = "hold", f"第 {x['nth']} 圈，等停利或停損"
+        z = x["exit"] if x["exit"] is not None else x["p"]
+        x["net"], x["fee"] = (round(pnl(x, z)), round(cost(x, z))) if x["take"] else (0, 0)
+        if x["st"] == "buy":
+            say(k, "buy", "現在買入", f"{nm}，{x['until']} 前、{fp(x['max_buy'])} 以下買 {x['lots']} 張。買到就掛 {fp(x['target'])} 停利，跌到 {fp(x['stop'])} 停損", x["s"], True)
+        elif x["st"] == "sell":
+            say(k, "sell", "現在賣出", f"{nm} {x['do']}，現價 {fp(x['p'])}，{x['lots']} 張", x["s"], True)
+        elif x["st"] == "done" and SAID.get(k) in ("buy", "sell"):
+            say(k, "done", "已結束", f"{nm} {x['do']} {fp(x['exit'])}，模擬 {x['net']:+,} 元", x["s"])
+    if m >= 540 + ring.LAST + 2 or halt:
+        W = []
+    W.sort(key=lambda x: -x["val"]); T.sort(key=lambda x: (RANK[x["st"]], -x["min"], -x["val"]))
+    act = [x for x in T if x["st"] not in ("done", "skip")]
+    return T, (act + W)[:14], act, W, halt, sum(x["net"] for x in T if x["take"] and x["st"] in ("done", "sell")), [], []
+
+
 def chart(s, T, P, S=()):
     m, q = M.get(s) or [], Q.get(s)
     x = next((x for x in S if x["s"] == s and x["take"] and x["st"] != "done"), None) or next((x for x in T if x["s"] == s and x["take"]), None) or next((x for x in S if x["s"] == s), None) or next((x for x in P if x["s"] == s), None) or next((x for x in T if x["s"] == s), None)
@@ -842,6 +928,8 @@ def chart(s, T, P, S=()):
     r = dict(s=s, c=U[s]["c"], n=U[s]["n"], p=q["p"], pct=round((q["p"] / q["prev"] - 1) * 100, 2), k=m[-n:], vw=vw[-n:], v=KV.get(s, ("", ""))[1])
     for f in ("entry", "stop", "target", "lots", "st", "slot", "exit", "exit_slot", "take", "side"):
         r[f] = x.get(f) if x else None
+    if x and "min" in x:
+        r["rings"] = [[y["min"], y["entry"], y["end"], y["exit"], bool(y["take"])] for y in sorted(T, key=lambda y: y["min"]) if y["s"] == s]
     return r
 
 
@@ -915,12 +1003,12 @@ def slim(x):
     if x.get("side") == "short":
         r["risk"], r["gain"] = round(-pnl({**x, "result": ""}, x["stop"] + dt.tick(x["stop"]))) if x["lots"] else None, None
         return r
-    r["risk"], r["gain"] = (round(-pnl(x, x["stop"])), round(pnl(x, x["target"]))) if x["lots"] else (None, None)
+    r["risk"], r["gain"] = (round(-pnl(x, x["stop"])), round(pnl(x, x["target"])) if x["target"] else None) if x["lots"] else (None, None)
     return r
 
 
 def compose():
-    R, m = {k: step(k) for k in MODES}, mins()
+    R, m = {k: step_ring() if k == "ring" else step(k) for k in MODES}, mins()
     # 緊盯的名單：兩個模式的持有與候選優先，其餘給今天最強的
     strong = sorted((s for s, q in list(Q.items()) if s in U and pool_ok(s, q) and q["p"] < q["lu"]), key=lambda s: -Q[s]["p"] / Q[s]["prev"])
     HOT[:] = list(dict.fromkeys([x["s"] for x in R["aggr"][6] + R["aggr"][7] if x["st"] not in ("done", "skip", "off")] + [x["s"] for k in MODES for x in R[k][2]] + [x["s"] for k in MODES for x in R[k][3][:14]] + strong))[:46]
@@ -931,7 +1019,7 @@ def compose():
         fin = [x for x in take if x["st"] in ("done", "sell")]
         foc = next((x["s"] for x in [x for x in S if x["take"] and x["st"] != "done"] + P + take if x["s"] in M), None) or next((s for s in HOT if s in M), None)
         modes[k] = dict(ban=banner(k, P, halt, got, S), can=bool(540 <= m < 540 + (LASTS[k] + 2) * 5 and not halt), shorts=[slim(x) for x in S + N][:8], picks=[slim(x) for x in P], trades=[slim(x) for x in sorted(take, key=lambda x: -x["slot"])][:12], skipped=len(T + S) - len(take),
-                        pool=sum(md == k for md, _ in list(EV)), pnl=dict(fee=sum(x["fee"] for x in take), short=sum(x["net"] for x in S if x["take"]), ns=sum(x["take"] for x in S), total=sum(x["net"] for x in take), n=len(take), fin=len(fin), win=sum(x["net"] > 0 for x in fin)),
+                        pool=len({x["s"] for x in T + W}) if k == "ring" else sum(md == k for md, _ in list(EV)), pnl=dict(fee=sum(x["fee"] for x in take), short=sum(x["net"] for x in S if x["take"]), ns=sum(x["take"] for x in S), total=sum(x["net"] for x in take), n=len(take), fin=len(fin), win=sum(x["net"] > 0 for x in fin)),
                         chart=chart(foc, T, P, S) if foc else None, chk=[n for _, n in CHECKS[k]])
     iq, qs, live = Q.get("^TWII"), [Q[s] for s in ORDER if s in Q], None if META["replay"] else time.time()
     kv = [v[0] for v in list(KV.values())]
@@ -1103,7 +1191,7 @@ class App(BaseHTTPRequestHandler):
                     s = dict(STATE)
                 if not s:
                     return self.out(dict(boot=SCAN["stage"], log=list(LOG)[::-1]))
-                f, md = q.get("focus"), "safe" if q.get("mode") == "safe" else "aggr"
+                f, md = q.get("focus"), q.get("mode") if q.get("mode") in MODES else "aggr"
                 if f in U and f in Q and f in M:                    # 使用者點了哪一檔，K 線就換成那一檔
                     s["modes"] = {**s["modes"], md: {**s["modes"][md], "chart": chart(f, *LAST[md])}}
                 s["late"] = round(time.time() - s["made"], 1)
@@ -1132,4 +1220,4 @@ if __name__ == "__main__":
         phone.serve(App, ARGS.phone)
     ThreadingHTTPServer(("127.0.0.1", ARGS.port), App).serve_forever()
 
-# cloud build 2026-12-30c
+# cloud build 2026-12-31 ring

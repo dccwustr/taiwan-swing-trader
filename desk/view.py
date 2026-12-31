@@ -22,7 +22,7 @@ _page = components.declare_component("desk", path=os.path.join(HERE, "web"))
 
 
 def _ver():
-    return hashlib.md5(b"".join(open(os.path.join(HERE, f), "rb").read() for f in ("desk.py", "daytrade_live.py", "disposal.py"))).hexdigest()
+    return hashlib.md5(b"".join(open(os.path.join(HERE, f), "rb").read() for f in ("desk.py", "daytrade_live.py", "disposal.py", "ring.py"))).hexdigest()
 
 
 def _stop_old():
@@ -77,7 +77,7 @@ def _state(v):
 @st.fragment(run_every=2)
 def _live():
     v = st.session_state.get("desk") or {}
-    _page(state=_state({"mode": "safe" if v.get("mode") == "safe" else "aggr", "focus": str(v.get("focus") or "")[:12]}), key="desk", default=None)
+    _page(state=_state({"mode": v.get("mode") if v.get("mode") in ("ring", "aggr", "safe") else "ring", "focus": str(v.get("focus") or "")[:12]}), key="desk", default=None)
 
 
 def render():
